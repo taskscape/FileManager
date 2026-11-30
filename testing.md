@@ -1159,4 +1159,12 @@ The release workflow gates installer publication on the complete root runner usi
 
 The dedicated runner must provide Visual Studio 2026, .NET 10, PowerShell 7.4+, Application Verifier, and an unlocked desktop. Symlink creation privileges are required for completed UI coverage; if they are absent, the runner reports the UI lane as not completed and skips it without failing the release gate. A fixed writable `D:\` is optional: without it, the runner reports all second-volume-dependent tests as successful capability skips.
 
-The nightly native-verifier lane runs the complete `UI` category with Application Verifier's Heaps, Handles, Locks, and Exceptions layers plus full PageHeap. `gflags.exe` is required and both Verifier and PageHeap settings are cleared in `finally` even if a test fails. The existing runner profile remains dedicated; provisioning and destroying a fresh Windows profile or VM is still an external runner-management requirement.
+The nightly native-verifier lane and its local reproduction use the same entry point:
+
+```powershell
+.\scripts\runtests.ps1 -NightlyLockStress -PlatformToolset v145 -MaxBuildNodes 2
+```
+
+This mode requires pre-provisioned VS 2026 C++ tools with ATL, .NET 10, Application Verifier, and x64 Debugging Tools for Windows. It resolves `appverif.exe` and `gflags.exe` from the SDK's `Debuggers\x64` directory before falling back to `PATH`; `FILEMANAGER_APPVERIFIER_EXE` and `FILEMANAGER_GFLAGS_EXE` can specify nonstandard tool locations. Verifier and PageHeap change machine-wide image settings, so an ordinary non-administrative runner fails prerequisite validation before any configuration is attempted. Provision an elevated, dedicated diagnostic host outside the workflow; the job never installs SDKs or elevates itself.
+
+The runner builds Debug x64, initializes the guarded sandbox and capability settings, runs an uninstrumented startup probe, then probes Locks, Handles, Heaps, and Exceptions individually. Only after all probes pass does it run `TestCategory=UI&TestCategory!=Quarantined&TestCategory!=LiveFtp` with all four layers and full PageHeap. Quarantined and live FTP tests retain their dedicated workflows. Empty selections, ignored startup probes, unexpected skipped tests, and test failures fail the lane; documented second-volume, ZIP, and Help capability skips are reported explicitly. Both Verifier and PageHeap settings are cleared in `finally` even if a test fails, and TRX plus UI transcripts are retained below `TestResults\application-verifier-logs`. Provisioning and destroying a fresh Windows profile or VM remains an external runner-management requirement.

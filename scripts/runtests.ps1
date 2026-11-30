@@ -19,6 +19,8 @@ param(
     [switch]$ReleasePipeline,
     # CI callers can explicitly retain the ordinary test inventory; local invocations default to release parity.
     [switch]$NoReleasePipeline,
+    # The scheduled diagnostic workflow and local reproductions share the entire build/probe sequence.
+    [switch]$NightlyLockStress,
     # Inspect the blocking release environment without changing disks, building binaries, or changing installed tools.
     [switch]$PrerequisiteOnly,
     # GitHub supplies its monotonically increasing run number; local pipeline runs use 0 unless callers provide one.
@@ -47,7 +49,10 @@ $env:CL_MPCount = [string]$MaxBuildNodes
 if ($ReleasePipeline -and $NoReleasePipeline) {
     throw '-ReleasePipeline and -NoReleasePipeline cannot be used together.'
 }
-if (-not $ReleasePipeline -and -not $NoReleasePipeline -and -not [System.String]::Equals($env:GITHUB_ACTIONS, 'true', [System.StringComparison]::OrdinalIgnoreCase)) {
+if ($NightlyLockStress -and ($ReleasePipeline -or $SkipLockVerifier -or $PrerequisiteOnly)) {
+    throw '-NightlyLockStress cannot be combined with release mode, -SkipLockVerifier, or -PrerequisiteOnly.'
+}
+if (-not $ReleasePipeline -and -not $NoReleasePipeline -and -not $NightlyLockStress -and -not [System.String]::Equals($env:GITHUB_ACTIONS, 'true', [System.StringComparison]::OrdinalIgnoreCase)) {
     # A no-argument developer run must exercise the same release gate and installer pass as the pipeline.
     $ReleasePipeline = $true
     Write-Host 'No release mode was specified; using local release-pipeline defaults.' -ForegroundColor Cyan
@@ -912,6 +917,62 @@ function Remove-ExpiredTestResults {
             }
         }
     }
+}
+
+if ($NightlyLockStress) {
+    # One entry point owns CI/local ordering, SDK discovery, sandbox inputs, filters, and failure policy.
+    . (Join-Path $repositoryRoot 'tools\application-verifier-support.ps1')
+    $appVerifierPath = Resolve-VerifierTool -Name 'appverif.exe' -ExplicitPath $env:FILEMANAGER_APPVERIFIER_EXE
+    $gflagsPath = Resolve-VerifierTool -Name 'gflags.exe' -ExplicitPath $env:FILEMANAGER_GFLAGS_EXE
+    Assert-VerifierConfigurationAccess
+    Write-Host "Application Verifier: $appVerifierPath"
+    Write-Host "GFlags: $gflagsPath"
+    $vsDevCmd = Find-VisualStudioDeveloperCommand
+    if ([string]::IsNullOrWhiteSpace($vsDevCmd)) {
+        throw 'Visual Studio 2026 C++ developer tools with ATL are required for the nightly Debug x64 build.'
+    }
+    Write-Host "Visual Studio developer environment: $vsDevCmd (Debug | x64, $PlatformToolset)"
+    $logDirectory = Join-Path $repositoryRoot 'TestResults\application-verifier-logs'
+    $nightlyBuildDirectory = Join-Path $repositoryRoot ('TestResults\runtests-build-' + [Guid]::NewGuid().ToString('N'))
+    $env:FILEMANAGER_UI_LEAK_CYCLES = '100'
+    $env:FILEMANAGER_UI_TRANSCRIPT_ROOT = Join-Path $logDirectory ('ui-transcripts-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        & (Join-Path $repositoryRoot 'tools\test-lock-verifier-runner.ps1')
+        Build-UiTestApplication -DeveloperCommand $vsDevCmd -BuildDirectory $nightlyBuildDirectory -Toolset $PlatformToolset
+        $builtUiExecutable = Resolve-UiTestArtifact -BuildDirectory $nightlyBuildDirectory -FileName 'salamand.exe'
+        $null = Stage-UiTestCrashReporter -ExecutablePath $builtUiExecutable -BuildDirectory $nightlyBuildDirectory
+        $environmentSkipReason = Set-UiTestEnvironment -ExecutablePath $builtUiExecutable
+        if (-not [string]::IsNullOrWhiteSpace($environmentSkipReason)) {
+            # This requested diagnostic lane must execute its probes; a host limitation cannot count as a startup pass.
+            throw $environmentSkipReason
+        }
+        $verifierRunner = Join-Path $repositoryRoot 'tools\run-lock-verifier-stress.ps1'
+        $probeArguments = @{
+            ExecutablePath = $builtUiExecutable
+            TestProject = $testProject
+            AppVerifierPath = $appVerifierPath
+            GFlagsPath = $gflagsPath
+            TestFilter = 'TestCategory=VerifierStartup'
+        }
+        Write-Host 'Run baseline startup probe without Application Verifier'
+        & $verifierRunner @probeArguments -VerifierProfile Baseline -LogOutputDirectory (Join-Path $logDirectory 'baseline')
+        Write-Host 'Identify the first verifier layer that blocks startup'
+        foreach ($layer in @('Locks', 'Handles', 'Heaps', 'Exceptions')) {
+            & $verifierRunner @probeArguments -VerifierLayers $layer -LogOutputDirectory (Join-Path $logDirectory "startup-$layer")
+        }
+        # Manifest-backed quarantines and credentialed FTP tests keep their dedicated lanes; optional capability skips remain explicit.
+        $probeArguments.TestFilter = 'TestCategory=UI&TestCategory!=Quarantined&TestCategory!=LiveFtp'
+        Write-Host 'Run Application Verifier and PageHeap UI suite'
+        & $verifierRunner @probeArguments -VerifierProfile Full -LogOutputDirectory (Join-Path $logDirectory 'full-ui')
+        Write-Host 'Nightly verifier startup probes and full UI suite passed.' -ForegroundColor Green
+    }
+    finally {
+        if (-not $KeepBuildArtifacts -and (Test-Path -LiteralPath $nightlyBuildDirectory -PathType Container)) {
+            # Remove only the GUID build tree owned by this invocation; preserve all diagnostic results.
+            Remove-Item -LiteralPath $nightlyBuildDirectory -Recurse -Force
+        }
+    }
+    exit 0
 }
 
 if ($PrerequisiteOnly -and -not $ReleasePipeline) {

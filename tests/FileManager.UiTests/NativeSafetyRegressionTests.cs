@@ -169,9 +169,10 @@ public sealed class NativeSafetyRegressionTests
             Assert.That(nightlyWorkflow, Does.Not.Contain("manage-ui-test-volumes.ps1"));
             // Verifier fault injection is diagnostic: it must not block release on an opaque startup timeout.
             Assert.That(releaseWorkflow, Does.Not.Contain("Run Application Verifier lock stress on fresh volumes"));
-            Assert.That(nightlyWorkflow, Does.Contain("Run baseline startup probe without Application Verifier"));
-            Assert.That(nightlyWorkflow, Does.Contain("Identify the first verifier layer that blocks startup"));
-            Assert.That(nightlyWorkflow, Does.Contain("setup-vs2026-buildtools.ps1"));
+            // Nightly CI delegates the whole sequence to the local runner so sandbox setup and skipped-probe policy cannot drift.
+            Assert.That(nightlyWorkflow, Does.Contain("scripts\\runtests.ps1 -NightlyLockStress -PlatformToolset v145 -MaxBuildNodes 2"));
+            Assert.That(runner, Does.Contain("Run baseline startup probe without Application Verifier"));
+            Assert.That(runner, Does.Contain("Identify the first verifier layer that blocks startup"));
             Assert.That(verifierRunner, Does.Contain("VerifierLayers"));
             Assert.That(verifierRunner, Does.Contain("verifier-tests.trx"));
             Assert.That(runner, Does.Contain("[switch]$SkipLockVerifier"));
@@ -668,7 +669,8 @@ public sealed class NativeSafetyRegressionTests
             Assert.That(broker, Does.Contain("StopLocked(); // timeout, malformed response, or crash"));
             Assert.That(project, Does.Contain("..\\common\\lock_ordering.cpp"));
             Assert.That(architecture, Does.Contain("### 7.1 Lock ordering contract"));
-            Assert.That(workflow, Does.Contain("tools\\run-lock-verifier-stress.ps1"));
+            // The scheduled job and local invocation now enter the same diagnostic build and probe sequence.
+            Assert.That(workflow, Does.Contain("scripts\\runtests.ps1 -NightlyLockStress"));
             Assert.That(workflow, Does.Contain("self-hosted"));
             // The verifier lane must retain the full diagnostic layers rather than regress to lock-only coverage.
             Assert.That(stressRunner, Does.Contain("@('-enable') + $layers + @('-for', $targetName)"));
