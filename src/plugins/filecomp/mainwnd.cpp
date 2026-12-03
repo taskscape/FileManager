@@ -733,7 +733,7 @@ void CMainWindow::ResetComboBox(BOOL* cancel)
     SendMessage(ComboBox->HWindow, CB_RESETCONTENT, 0, 0);
     if (ChangesToLines[ViewMode].size())
     {
-        GetAsyncKeyState(VK_ESCAPE); // init GetAsyncKeyState - viz help
+        GetAsyncKeyState(VK_ESCAPE); // init GetAsyncKeyState - see help
 
         size_t i;
         for (i = 0; i < TextChanges.size();)

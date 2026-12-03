@@ -1766,7 +1766,7 @@ MENU_TEMPLATE_ITEM AddToSystemMenu[] =
     {
         // we catch messages coming especially from newer mice (4th button and above)
         // and multimedia keyboards
-        // viz /viewtopic.php?t=192
+        // see /viewtopic.php?t=192
         DWORD cmd = GET_APPCOMMAND_LPARAM(lParam);
         switch (cmd)
         {

@@ -499,7 +499,7 @@ CHexFileViewWindow::FindDifference(int cmd, QWORD* pOffset)
         QWORD offset;
         char *ptr0, *ptr1, *start, *end;
 
-        GetAsyncKeyState(VK_ESCAPE); // init GetAsyncKeyState - viz help
+        GetAsyncKeyState(VK_ESCAPE); // init GetAsyncKeyState - see help
 
         if (cmd == CM_FIRSTDIFF || cmd == CM_NEXTDIFF ||
             cmd == CM_PREVDIFF && FocusedDiffOffset == -1)

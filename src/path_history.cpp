@@ -951,7 +951,7 @@ void CPathHistory::LoadFromRegistry(HKEY hKey, const char* name)
                     // 0 (disk): "C:\???" or "\\server\???"
                     // 1 (archive): "C:\???:" or "\\server\???:"
                     // 2 (FS): "XY:???"
-                    type = -1; // nepridavat
+                    type = -1; // do not add
                     if ((path[0] == '\\' && path[1] == '\\') || path[1] == ':')
                     {
                         // this is type==0 (disk) or type==1 (archive)

@@ -1490,7 +1490,7 @@ BOOL CAdvancedSEDialog::OnResetValues()
     if (!DefLanguage)
     {
         //MessageBox(Dlg, LoadStr(IDS_NODEFSFX), LoadStr(IDS_ERROR), MB_OK | MB_ICONEXCLAMATION);
-        TRACE_E("Neni naloudena DefLanguage pro sfx advanced dialog a je volano reset values.");
+        TRACE_E("DefLanguage not found for the sfx advanced dialog and reset values is called.");
     }
     else
     {
@@ -1717,7 +1717,7 @@ BOOL CAdvancedSEDialog::OnFavoriteOption(WORD itemID)
     mi.fMask = MIIM_DATA;
     if (!GetMenuItemInfo(FavoritiesMenu, itemID, FALSE, &mi))
     {
-        TRACE_E("Nejde ziskat item data vubrane polozky z menu favorities.");
+        TRACE_E("Cannot get item data of the selected item from the favorites menu.");
         return TRUE;
     }
     CFavoriteSfx* fav = (CFavoriteSfx*)mi.dwItemData;

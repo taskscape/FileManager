@@ -28,7 +28,7 @@ typedef BOOL (*CLessFunction)(const CFileData&, const CFileData&, BOOL);
 
 // comparison for two files, 1st key name, 2nd key extension, returns -1, 0, 1 like strcmp
 int CmpNameExt(const CFileData& f1, const CFileData& f2);
-int CmpNameExtIgnCase(const CFileData& f1, const CFileData& f2); // ignore-case varianta
+int CmpNameExtIgnCase(const CFileData& f1, const CFileData& f2); // ignore-case variant
 
 // CAUTION: sort-codes in RefreshDirectory, ChangeSortType and CompareDirectories must correspond!!!
 

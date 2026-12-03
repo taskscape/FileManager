@@ -588,7 +588,7 @@ BOOL CTextFileViewWindowBase::RebuildScript(
     ViewMode = viewMode;
     TabSize = Configuration.TabSize;
 
-    GetAsyncKeyState(VK_ESCAPE); // init GetAsyncKeyState - viz help
+    GetAsyncKeyState(VK_ESCAPE); // init GetAsyncKeyState - see help
 
     if (viewMode == fvmOnlyDifferences &&
         (Script[1].empty() || Context != Configuration.Context) && !changesToLines[0].empty())

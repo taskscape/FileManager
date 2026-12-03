@@ -147,7 +147,7 @@ void CFTPOperationsList::DeleteOperation(int uid, BOOL doNotPostChangeOnPathNoti
         }
     }
     else
-        TRACE_E("CFTPOperationsList::DeleteOperation(): Pokus o vymaz neplatneho prvku pole!");
+        TRACE_E("CFTPOperationsList::DeleteOperation(): attempt to delete an invalid array item!");
     HANDLES(LeaveCriticalSection(&OpListCritSect));
 
     // if an upload operation was canceled and no other upload operation is working with

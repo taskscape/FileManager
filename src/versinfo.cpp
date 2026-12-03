@@ -187,7 +187,7 @@ CVersionInfo::LoadBlock(const BYTE*& ptr, CVersionBlock* parent)
     {
         int valSize = info->wValueLength;
 
-        if (block->Type == vbtVersionInfo) // udelame par kontrol konzistence dat
+        if (block->Type == vbtVersionInfo) // perform some data consistency checks
         {
             if (valSize != sizeof(VS_FIXEDFILEINFO))
             {
@@ -224,7 +224,7 @@ CVersionInfo::LoadBlock(const BYTE*& ptr, CVersionBlock* parent)
     }
     }
 
-    // pridame child bloky
+    // add the child blocks
     while (ptr < terminatorPtr)
     {
         CVersionBlock* child = LoadBlock(ptr, block);

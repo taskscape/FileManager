@@ -117,8 +117,8 @@ public:
 
 // ****************************************************************************
 //
-// CDialogEx -- automaticky centrovany dialog, automaticky pridava a odebira
-// HWND do/z DialogStack
+// CDialogEx -- automatically centered dialog, automatically adds and removes
+// HWNDs to/from DialogStack
 //
 
 class CDialogEx : public CDialog

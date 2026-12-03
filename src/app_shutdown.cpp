@@ -107,7 +107,7 @@ void ShutdownSalamander()
         }
     }
 
-//--- informace
+//--- information
 #ifdef __DEBUG_WINLIB
     TRACE_I("WindowsManager: " << WindowsManager.maxWndCount << " windows, " << WindowsManager.search << " searches, " << WindowsManager.cache << " cached searches.");
 #endif

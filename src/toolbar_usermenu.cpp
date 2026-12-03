@@ -119,7 +119,7 @@ public:
         if (pasteIndex != -1)
         {
             insertIndex = -1;
-            // overim, ze jde o target
+            // verify that this is the target
             TLBI_ITEM_INFO2 tii;
             tii.Mask = TLBI_MASK_ID;
             if (UserMenuBar->GetItemInfo2(pasteIndex, TRUE, &tii))
@@ -679,7 +679,7 @@ CUserMenuBar::WindowProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
             {
                 TRACE_E("RegisterDragDrop error.");
             }
-            dropTarget->Release(); // RegisterDragDrop volala AddRef()
+            dropTarget->Release(); // RegisterDragDrop called AddRef()
         }
         break;
     }

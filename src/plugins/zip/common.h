@@ -76,7 +76,7 @@ struct CConfiguration
     char DefSfxFile[MAX_PATH];         //default sfx package
     char LastExportPath[MAX_PATH];     //default path to export sfx settings to
     int CurSalamanderVersion;          //current version of Taskscape Ltd Salamnder
-    int ChangeLangReaction;            //viz CLR_xxx
+    int ChangeLangReaction;            // see CLR_xxx
     BOOL WinZipNames;                  // winzip compatible multi-volume archive names
 
     // Custom columns:

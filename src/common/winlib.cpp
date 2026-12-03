@@ -880,7 +880,7 @@ void CWindowsManager::DetachWindow(HWND hWnd)
         {
             ResetState();
             TRACE_ET(_T("Unable to detach window from WindowsManager. hwnd = ") << hWnd);
-            At(i).Wnd = NULL; // alespon takhle ...
+            At(i).Wnd = NULL; // at least this way ...
         }
     }
     else

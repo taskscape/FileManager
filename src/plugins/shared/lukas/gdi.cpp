@@ -7,7 +7,7 @@
 // ****************************************************************************
 //
 // CBackbufferedDC -- DC with back buffer, for smooth drawing of more complex
-// grafickych celku
+// graphics objects
 //
 
 CBackbufferedDC::CBackbufferedDC()

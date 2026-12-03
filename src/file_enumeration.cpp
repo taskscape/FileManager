@@ -937,7 +937,7 @@ BOOL CNames::LoadFromClipboard(HWND hWindow)
                 const WCHAR* end = textW + size / sizeof(WCHAR);
                 while (s < end && *s != 0)
                     s++;
-                size = s - textW; // ted uz ve WCHARech
+                size = s - textW; // now in WHCARs
 
                 // Clipboard Unicode names become the UTF-8 names stored by the panel.
                 text = ConvertAllocU2A(textW, (int)size, FALSE, CP_UTF8);

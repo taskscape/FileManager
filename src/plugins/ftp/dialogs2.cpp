@@ -783,13 +783,13 @@ void CSetWaitCursorWindow::AttachToWindow(HWND hWnd)
     DefWndProc = (WNDPROC)GetWindowLongPtr(hWnd, GWLP_WNDPROC);
     if (DefWndProc == NULL)
     {
-        TRACE_E("Spatny handle okna. hWnd = " << hWnd);
+        TRACE_E("Bad window handle. hWnd = " << hWnd);
         DefWndProc = DefWindowProc;
         return;
     }
     if (!SetProp(hWnd, (LPCTSTR)AtomObject2, (HANDLE)this))
     {
-        TRACE_E("Chyba pri pripojovani objektu na okno.");
+        TRACE_E("Error attaching the object to the window.");
         DefWndProc = DefWindowProc;
         return;
     }

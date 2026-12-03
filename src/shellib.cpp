@@ -1661,7 +1661,7 @@ BOOL GetShellFolder(const char* dir, IShellFolder*& shellFolderObj, LPITEMIDLIST
                             dir = name;
                         }
                         else
-                            TRACE_E("BindToObject error: 0x" << std::hex << ret << std::dec); // dir zustava
+                            TRACE_E("BindToObject error: 0x" << std::hex << ret << std::dec); // dir remains unchanged
                         IMalloc* alloc;
                         if (pidlUpperDir != NULL && SUCCEEDED(CoGetMalloc(1, &alloc)))
                         {

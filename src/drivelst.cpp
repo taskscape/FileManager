@@ -1749,7 +1749,7 @@ BOOL CDrivesList::BuildData(BOOL noTimeout, TDirectArray<CDriveData>* copyDrives
     else
     {
         // remembered and not refreshed network drives will not be returned from GetLogicalDrives()
-        DWORD netDrives; // bitove pole network disku
+        DWORD netDrives; // bit field of network drives
         char netRemotePath['z' - 'a' + 1][MAX_PATH];
         GetNetworkDrives(netDrives, netRemotePath);
 

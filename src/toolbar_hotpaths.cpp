@@ -156,7 +156,7 @@ CHotPathsBar::WindowProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         {
           TRACE_E("RegisterDragDrop error.");
         }
-        dropTarget->Release();  // RegisterDragDrop volala AddRef()
+        dropTarget->Release();  // RegisterDragDrop called AddRef()
       }
       break;
     }

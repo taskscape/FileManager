@@ -110,7 +110,7 @@ void ReleaseSalShLib()
     if (OurDataOnClipboard)
     {
         OleSetClipboard(NULL);      // remove our data-object from the clipboard
-        OurDataOnClipboard = FALSE; // teoreticky zbytecne (melo by se nastavit v Release() fakeDataObjectu)
+        OurDataOnClipboard = FALSE; // theoretically unnecessary (it should be set in the fake data object's Release())
     }
     if (SalShExtSharedMemView != NULL)
         HANDLES(UnmapViewOfFile(SalShExtSharedMemView));

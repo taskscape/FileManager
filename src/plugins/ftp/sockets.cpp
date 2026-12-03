@@ -2635,7 +2635,7 @@ void CSocketsThread::DeleteSocketFromIndex(int index, BOOL onlyDetach)
             FirstFreeIndexInSockets = index;
     }
     else
-        TRACE_E("CSocketsThread::DeleteSocketFromIndex(): Pokus o vymaz neplatneho prvku pole!");
+        TRACE_E("CSocketsThread::DeleteSocketFromIndex(): attempt to delete an invalid array item!");
     HANDLES(LeaveCriticalSection(&CritSect));
 }
 

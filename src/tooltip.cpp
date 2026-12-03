@@ -134,7 +134,7 @@ BOOL CToolTip::Create(HWND hParent)
 DWORD
 CToolTip::GetTime(BOOL init)
 {
-    // casy viz MSDN/TTM_SETDELAYTIME
+    // the timeout values, see MSDN/TTM_SETDELAYTIME
     if (init)
         return GetDoubleClickTime();
     else
@@ -665,7 +665,7 @@ CToolTip::WindowProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
 
     case WM_PAINT:
     {
-        // nedelame nic - vse je zarizeno v WM_ERASEBKGND
+        // we do nothing - everything is handled in WM_ERASEBKGND
         PAINTSTRUCT ps;
         HANDLES(BeginPaint(HWindow, &ps));
         HANDLES(EndPaint(HWindow, &ps));

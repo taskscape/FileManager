@@ -210,7 +210,7 @@ void CWindow::AttachToWindow(HWND hWnd)
     HWindow = hWnd;
     SetWindowLongPtr(HWindow, GWLP_WNDPROC, (LONG_PTR)CWindowProc);
 
-    if (DefWndProc == CWindow::CWindowProc) // to by byla rekurze
+    if (DefWndProc == CWindow::CWindowProc) // that would be recursion
     {
         TRACE_C("This should never happen.");
         DefWndProc = DefWindowProc;

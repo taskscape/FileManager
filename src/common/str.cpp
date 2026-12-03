@@ -509,7 +509,7 @@ int StrCmpEx(const char *s1, int l1, const char *s2, int l2)
 }
 */
 
-// rychlejsi varianta
+// faster variant
 int StrCmpEx(const char* s1, int l1, const char* s2, int l2)
 {
     int l = (l1 < l2) ? l1 : l2;

@@ -1112,5 +1112,5 @@ int CDecompressionObject::Flush(unsigned bytes)
         }
     }
     Crc = UpdateCrc32(SlideWin, bytes, Crc);
-    return 0; // uspech
+    return 0; // success
 }

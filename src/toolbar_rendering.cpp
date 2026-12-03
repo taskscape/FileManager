@@ -470,7 +470,7 @@ void CToolBar::DrawItem(HDC hDC, int index)
     }
     if (index < 0 || index >= Items.Count)
     {
-        // meli jsme nekolik padacek v CToolBar::DrawItem
+        // we hit several pitfalls in CToolBar::DrawItem
         TRACE_E("index=" << index << " Items.Count=" << Items.Count);
         return;
     }
@@ -833,7 +833,7 @@ void CToolBar::DrawInsertMark(HDC hDC)
     if (InserMarkIndex == -1)
         return;
     int x = 0;
-    // urcime posizici
+    // determine the position
     if (InserMarkIndex >= 0 && InserMarkIndex < Items.Count)
     {
         CToolBarItem* item = Items[InserMarkIndex];

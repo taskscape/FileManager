@@ -848,14 +848,14 @@ int MyWinMain()
                     }
                     }
                 }
-                TRACE1("konec cekani")
+                TRACE1("end of waiting")
             }
         }
     }
 
     if (RemoveTemp)
         RemoveTemporaryDir();
-    TRACE1("konec mazani")
+    TRACE1("end of deletion")
 
 #ifdef EXT_VER
     if (MVMode == MV_PROCESS_ARCHIVE && RAData)

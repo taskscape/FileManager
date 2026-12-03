@@ -602,7 +602,7 @@ BOOL EnumProcesses(HANDLE* processHandle)
         BOOL ok = Process32First(ss, &pe);
         while (ok)
         {
-            TRACE1("nalezen process:")
+            TRACE1("found process:")
             if ((DWORD)&pe.szExeFile - (DWORD)&pe < pe.dwSize)
             {
                 TRACE1(pe.szExeFile)

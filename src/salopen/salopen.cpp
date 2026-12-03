@@ -197,7 +197,7 @@ BOOL GetShellFolder(const char* dir, IShellFolder*& shellFolderObj, LPITEMIDLIST
         }
         else
         {
-            rootFolder = &FOLDERID_NetworkFolder; // UNC - sitove zdroje
+            rootFolder = &FOLDERID_NetworkFolder; // UNC - network resources
             isComputerFolder = FALSE;
         }
         LPITEMIDLIST rootFolderID;
@@ -233,7 +233,7 @@ BOOL GetShellFolder(const char* dir, IShellFolder*& shellFolderObj, LPITEMIDLIST
                         *name = c;
                         dir = name;
                     }
-                    //          else TRACE_E("BindToObject error: " << hex << ret); // dir zustava
+                    //          else TRACE_E("BindToObject error: " << hex << ret); // dir remains unchanged
                     IMalloc* alloc;
                     if (pidlUpperDir != NULL && SUCCEEDED(CoGetMalloc(1, &alloc)))
                     {
@@ -294,7 +294,7 @@ BOOL GetShellFolder(const char* dir, IShellFolder*& shellFolderObj, LPITEMIDLIST
                                                 if (strlen(name) <= 3 && StrNICmp(name, root, 2) == 0) // name = "c:" or "c:\"
                                                 {
                                                     pidlFolder = idList;
-                                                    break; // pidl nalezen (ziskan)
+                                                    break; // PIDL found (obtained)
                                                 }
                                             }
                                         }
@@ -384,7 +384,7 @@ BOOL GetShellFolder(const char* dir, IShellFolder*& shellFolderObj, LPITEMIDLIST
                                                             LPSHELLFOLDER swap = shellFolderObj;
                                                             shellFolderObj = folder2;
                                                             folder2 = swap;
-                                                            break; // pidl nalezen (ziskan)
+                                                            break; // PIDL found (obtained)
                                                         }
                                                     }
                                                 }
@@ -630,7 +630,7 @@ LRESULT CALLBACK MyWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam
 // EnableExceptionsOn64
 //
 
-// Chceme se dozvedet o SEH Exceptions i na x64 Windows 7 SP1 a dal
+// We want to be notified about SEH exceptions on x64 Windows 7 SP1 and later as well
 // http://blog.paulbetts.org/index.php/2010/07/20/the-case-of-the-disappearing-onload-exception-user-mode-callback-exceptions-in-x64/
 // http://connect.microsoft.com/VisualStudio/feedback/details/550944/hardware-exceptions-on-x64-machines-are-silently-caught-in-wndproc-messages
 // http://support.microsoft.com/kb/976038

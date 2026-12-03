@@ -370,8 +370,8 @@ public:
 
     void SetParent(HWND parent) { Parent = parent; }
     HWND GetParent() { return Parent; }
-    INT_PTR Execute(); // modalni dialog
-    HWND Create();     // nemodalni dialog
+    INT_PTR Execute(); // modal dialog
+    HWND Create();     // modeless dialog
 
     static INT_PTR CALLBACK CDialogProc(HWND hwndDlg, UINT uMsg,
                                         WPARAM wParam, LPARAM lParam);

@@ -1758,7 +1758,7 @@ void CPanelStatusBar::RegisterDragDrop()
         }
         else
             IDropTargetPtr = dropTarget;
-        dropTarget->Release(); // RegisterDragDrop volala AddRef()
+        dropTarget->Release(); // RegisterDragDrop called AddRef()
     }
 }
 

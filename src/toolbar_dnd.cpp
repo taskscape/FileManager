@@ -217,7 +217,7 @@ void CTBCustomizeDialog::OnAdd()
                 aIndex = aCount - 2;
         }
         // fix: if the list was scrolled down and items were removed from the bottom,
-        // zmensoval se scrollbar, ale neupravoval se topindex
+        // the scrollbar shrank, but the top index was not adjusted
         SendMessage(HAvailableLB, LB_SETCURSEL, 0, 0);
         SendMessage(HAvailableLB, LB_SETCURSEL, aIndex, 0);
         SendMessage(HAvailableLB, WM_SETREDRAW, TRUE, 0);
@@ -243,7 +243,7 @@ void CTBCustomizeDialog::OnRemove()
         SendMessage(HCurrentLB, WM_SETREDRAW, FALSE, 0);
         SendMessage(HCurrentLB, LB_DELETESTRING, cIndex, 0);
         // fix: if the list was scrolled down and items were removed from the bottom,
-        // zmensoval se scrollbar, ale neupravoval se topindex
+        // the scrollbar shrank, but the top index was not adjusted
         SendMessage(HCurrentLB, LB_SETCURSEL, 0, 0);
         SendMessage(HCurrentLB, LB_SETCURSEL, cIndex, 0);
         SendMessage(HCurrentLB, WM_SETREDRAW, TRUE, 0);

@@ -55,7 +55,7 @@ struct CProcessListItem
         HMainWindow = NULL;
         SalmonPID = 0;
         if (HSalmonProcess != NULL)
-            SalmonPID = SalGetProcessId(HSalmonProcess); // v tuto dobu jiz Salmon bezi
+            SalmonPID = SalGetProcessId(HSalmonProcess); // Salmon is already running at this point
     }
 };
 

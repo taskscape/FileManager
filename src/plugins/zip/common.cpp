@@ -56,7 +56,7 @@ const CConfiguration DefConfig =
         "english.sfx",                //default sfx package
         "",                           //default path to export sfx settings to
         0,                            //current version of Open Salamander, will be set elsewhere
-        CLR_ASK,                      // ChangeLangReaction, viz CLR_xxx
+        CLR_ASK,                      // ChangeLangReaction, see CLR_xxx
         TRUE,                         // winzip compatible multi-volume archive names
         // Custom columns:
         TRUE, // Show custom column Packed Size
@@ -1192,7 +1192,7 @@ int CZipCommon::CheckForExtraBytes()
     {
         if (Extract && expectedEndOfCentrDir > CentrDirOffs)
         {
-            TRACE_W("spatna velikost centralniho adresare, kompenzuji chybu");
+            TRACE_W("bad central directory size, compensating for the error");
             CentrDirSize = expectedEndOfCentrDir - CentrDirOffs;
             return 0;
         }

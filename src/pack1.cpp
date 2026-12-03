@@ -370,7 +370,7 @@ BOOL PackScanLine(char* buffer, CSalamanderDirectory& dir, const int index,
             t.wYear += 2000;
     }
 
-    // ted cas
+    // now the time
     idx = configTable->TimeIdx;
     if (ARJHack)
         idx--;
