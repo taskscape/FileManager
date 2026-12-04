@@ -13,6 +13,9 @@
     <Filter Include="shared">
       <UniqueIdentifier>{b9c1d270-3e44-4f85-91a6-8d2b0c4e7f31}</UniqueIdentifier>
     </Filter>
+    <Filter Include="server">
+      <UniqueIdentifier>{c4d7e018-6f2a-4d93-b5e1-7a9c3f0b2d46}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\mcpsrv.cpp">
@@ -20,6 +23,12 @@
     </ClCompile>
     <ClCompile Include="..\menu.cpp">
       <Filter>cpp</Filter>
+    </ClCompile>
+    <ClCompile Include="..\server\listener.cpp">
+      <Filter>server</Filter>
+    </ClCompile>
+    <ClCompile Include="..\server\security.cpp">
+      <Filter>server</Filter>
     </ClCompile>
     <ClCompile Include="..\precomp.cpp">
       <Filter>cpp</Filter>
@@ -37,6 +46,12 @@
   <ItemGroup>
     <ClInclude Include="..\mcpsrv.h">
       <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\server\listener.h">
+      <Filter>server</Filter>
+    </ClInclude>
+    <ClInclude Include="..\server\security.h">
+      <Filter>server</Filter>
     </ClInclude>
     <ClInclude Include="..\precomp.h">
       <Filter>h</Filter>

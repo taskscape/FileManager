@@ -41,4 +41,11 @@ STRINGTABLE
  IDS_MENU_COPYTOKEN,         "&Kopiuj token"
  IDS_MENU_CONFIG,            "K&onfiguracja..."
  IDS_NOT_IMPLEMENTED,        "Ta funkcja nie jest jeszcze zaimplementowana w tej wersji."
+ IDS_SERVER_STARTED,         "Serwer MCP uruchomiony.\n\nPunkt końcowy:\t%s\nToken sesji:\t%s\n\nToken sesji zmienia się przy każdym uruchomieniu i jest wymagany przez klientów MCP."
+ IDS_SERVER_START_FAILED,    "Nie można uruchomić serwera MCP.\n\n%s"
+ IDS_SERVER_ALREADY_RUNNING, "Serwer MCP jest już uruchomiony.\n\nPunkt końcowy:\t%s"
+ IDS_SERVER_STOPPED,         "Serwer MCP zatrzymany."
+ IDS_SERVER_NOT_RUNNING,     "Serwer MCP nie jest uruchomiony."
+ IDS_STATUS_RUNNING,         "Serwer MCP: URUCHOMIONY\n\nPunkt końcowy:\t%s\nToken sesji:\t%s\nZaakceptowane połączenia:\t%u"
+ IDS_STATUS_STOPPED,         "Serwer MCP: ZATRZYMANY\n\nUżyj polecenia Uruchom serwer, aby wygenerować token sesji i rozpocząć nasłuchiwanie na 127.0.0.1."
 }

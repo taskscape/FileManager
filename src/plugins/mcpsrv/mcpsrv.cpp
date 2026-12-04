@@ -16,6 +16,8 @@
 
 #include "precomp.h"
 
+#include "server/listener.h"
+
 // Plugin interface object whose methods are called by Salamander
 CPluginInterface PluginInterface;
 // Additional interfaces exposed by CPluginInterface
@@ -157,6 +159,19 @@ void WINAPI
 CPluginInterface::About(HWND parent)
 {
     OnAbout(parent);
+}
+
+BOOL WINAPI
+CPluginInterface::Release(HWND parent, BOOL force)
+{
+    CALL_STACK_MESSAGE2("CPluginInterface::Release(, %d)", force);
+    // Stop the loopback listener and cooperatively join its accept worker so no
+    // socket or thread outlives the plug-in (mcp-spec.md C.5.3 #5). Stop() shows
+    // no UI, which also satisfies the no-UI-under-IsCriticalShutdown requirement.
+    // The skeleton has no long-running operations yet, so unload never has to be
+    // refused; T4.6 adds operation abort and the force==FALSE "busy" path.
+    MCPServer.Stop(force);
+    return TRUE;
 }
 
 void WINAPI
