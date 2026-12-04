@@ -3,6 +3,7 @@
 // CommentsTranslationProject: TRANSLATED
 
 #include "precomp.h"
+#include "utf8gui.h" // DrawTextUtf8: control labels are UTF-8 and must render diacritics correctly
 #include "common/utf8_menu_text.h" // Localized menu captions are UTF-8, while native HMENU strings are Unicode.
 
 #include "svg.h"
@@ -654,7 +655,7 @@ void CButton::PaintFace(HDC hdc, const RECT* rect, BOOL enabled)
         DWORD dtFlags = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
         if (UIState & UISF_HIDEACCEL)
             dtFlags |= DT_HIDEPREFIX;
-        DrawText(hdc, buff, -1, &r2, dtFlags);
+        DrawTextUtf8(hdc, buff, -1, &r2, dtFlags); // UTF-8 label; ANSI DrawText would mangle diacritics
         SetTextColor(hdc, oldTextColor);
         SetBkMode(hdc, oldBkMode);
         SelectObject(hdc, hOldFont);
@@ -1428,7 +1429,7 @@ void CColorArrowButton::PaintFace(HDC hdc, const RECT* rect, BOOL enabled)
     HFONT hOldFont = (HFONT)SelectObject(hdc, hFont);
     int oldTextColor = ::SetTextColor(hdc, TextColor);
     int oldBkMode = SetBkMode(hdc, TRANSPARENT);
-    DrawText(hdc, "ABC", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextUtf8(hdc, "ABC", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); // ASCII sample, kept on the UTF-8 path for consistency
     SetBkMode(hdc, oldBkMode);
     ::SetTextColor(hdc, oldTextColor);
     SelectObject(hdc, hOldFont);
@@ -1632,7 +1633,7 @@ void CToolbarHeader::OnPaint(HDC hDC, BOOL hideAccel, BOOL prefixOnly)
         dtFlags |= DT_HIDEPREFIX;
     if (prefixOnly)
         dtFlags |= DT_PREFIXONLY;
-    DrawText(hDC, buff, -1, &r, dtFlags);
+    DrawTextUtf8(hDC, buff, -1, &r, dtFlags); // UTF-8 label; ANSI DrawText would mangle diacritics
     SelectObject(hDC, hOldFont);
 }
 

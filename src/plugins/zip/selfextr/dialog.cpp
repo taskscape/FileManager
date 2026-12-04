@@ -415,14 +415,14 @@ LRESULT CALLBACK ProgressControlProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM
 
             int prevBkMode = SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, PGC_FONT_NORMAL);
-            DrawText(dc, txt, lstrlen(txt), &r, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            DrawTextUtf8Local(dc, txt, lstrlen(txt), &r, DT_CENTER | DT_SINGLELINE | DT_VCENTER); // UTF-8 text
 
             HRGN region = CreateRectRgn(2, 2, right, Height - 2);
             if (region != NULL)
             {
                 ExtSelectClipRgn(dc, region, RGN_AND); // we will draw only into the left part
                 SetTextColor(dc, PGC_FONT_SELECT);
-                DrawText(dc, txt, lstrlen(txt), &r, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+                DrawTextUtf8Local(dc, txt, lstrlen(txt), &r, DT_CENTER | DT_SINGLELINE | DT_VCENTER); // UTF-8 text
                 DeleteObject(region);
             }
 
@@ -488,7 +488,7 @@ LRESULT CALLBACK TextControlProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPa
         SetTextColor(ps.hdc, c);
         int prevBkMode = SetBkMode(ps.hdc, TRANSPARENT);
         int len = GetWindowText(hWnd, txt, MAX_PATH);
-        DrawText(ps.hdc, txt, len, &r, format);
+        DrawTextUtf8Local(ps.hdc, txt, len, &r, format); // UTF-8 path/label
         SetBkMode(ps.hdc, prevBkMode);
         SelectObject(ps.hdc, hOldFont);
         if (WebLinkControl == hWnd)

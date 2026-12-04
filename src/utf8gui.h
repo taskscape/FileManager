@@ -78,6 +78,24 @@ inline int DrawTextUtf8(HDC hDC, const char* text, int textLen, LPRECT rect, UIN
     return DrawTextW(hDC, wideText, wideLen, rect, format);
 }
 
+// UTF-8 aware DrawTextEx: converts to UTF-16 and calls DrawTextExW so DT_*_ELLIPSIS truncation and
+// measurement happen on whole characters (the ANSI DrawTextExA would both mangle diacritics and risk
+// cutting a multi-byte sequence mid-byte). DT_MODIFYSTRING is not supported (matches DrawTextUtf8).
+inline int DrawTextExUtf8(HDC hDC, const char* text, int textLen, LPRECT rect, UINT format, LPDRAWTEXTPARAMS params)
+{
+    if (text == NULL)
+        return 0;
+    if (textLen == -1)
+        textLen = (int)strlen(text);
+    int wideLen = MultiByteToWideChar(CP_UTF8, 0, text, textLen, NULL, 0);
+    if (wideLen <= 0)
+        return DrawTextEx(hDC, (LPSTR)text, textLen, rect, format, params); // fallback to ANSI on conversion failure
+    wchar_t* wideText = (wchar_t*)_alloca((wideLen + 1) * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, text, textLen, wideText, wideLen + 1);
+    wideText[wideLen] = 0;
+    return DrawTextExW(hDC, wideText, wideLen, rect, format, params);
+}
+
 inline BOOL ExtTextOutUtf8(HDC hdc, int x, int y, UINT options, const RECT* lprc,
                            const char* text, UINT len, const INT* dx)
 {

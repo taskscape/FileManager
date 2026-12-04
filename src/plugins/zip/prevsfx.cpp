@@ -64,7 +64,7 @@ LRESULT CALLBACK LinkControlProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPa
         SetTextColor(ps.hdc, c);
         int prevBkMode = SetBkMode(ps.hdc, TRANSPARENT);
         int len = GetWindowText(hWnd, txt, MAX_PATH);
-        DrawText(ps.hdc, txt, len, &r, format);
+        DrawTextUtf8Local(ps.hdc, txt, len, &r, format); // UTF-8 path/label
         SetBkMode(ps.hdc, prevBkMode);
         SelectObject(ps.hdc, hOldFont);
         DeleteObject(hFont);

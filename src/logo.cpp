@@ -10,6 +10,7 @@
 #include "dialogs.h"
 #include "gui.h"
 #include "md5.h"
+#include "utf8gui.h" // DrawTextUtf8: splash status strings are UTF-8 and must render diacritics correctly
 
 #include <uxtheme.h>
 #include <vssym32.h>
@@ -103,7 +104,10 @@ BOOL CSplashScreen::PaintText(const char* text, int x, int y, BOOL bold, COLORRE
         int oldBkMode = SetBkMode(hDC, TRANSPARENT);
         COLORREF oldTextColor = SetTextColor(hDC, clr);
         HFONT hOldFont = (HFONT)SelectObject(hDC, bold ? HBoldFont : HNormalFont);
-        DrawText(hDC, text, -1, &r, DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+        // status text comes from LoadStr as UTF-8; draw via the UTF-8 wrapper (converts to UTF-16 and
+        // calls DrawTextW) so localized diacritics (e.g. "Odczyt ustawien z rejestru") are not mangled
+        // by the ANSI DrawText reinterpreting the bytes through the legacy code page
+        DrawTextUtf8(hDC, text, -1, &r, DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
         SelectObject(hDC, hOldFont);
         SetTextColor(hDC, oldTextColor);
         SetBkMode(hDC, oldBkMode);
@@ -248,7 +252,10 @@ CSplashScreen::DialogProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
     {
         PAINTSTRUCT ps;
         HANDLES(BeginPaint(HWindow, &ps));
-        BitBlt(ps.hdc, 0, 0, Width, Height, Bitmap->HMemDC, 0, 0, SRCCOPY);
+        // guard against a paint that arrives before PrepareBitmap() has built the bitmap (or after
+        // DestroyBitmap()): BitBlt'ing Bitmap->HMemDC when Bitmap is NULL would dereference NULL and crash
+        if (Bitmap != NULL)
+            BitBlt(ps.hdc, 0, 0, Width, Height, Bitmap->HMemDC, 0, 0, SRCCOPY);
         HANDLES(EndPaint(HWindow, &ps));
         return FALSE;
     }

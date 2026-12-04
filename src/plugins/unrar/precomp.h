@@ -348,5 +348,26 @@ static BOOL FindNextFileUtf8Local(HANDLE hFindFile, WIN32_FIND_DATAA* findFileDa
 #undef SALAMANDER_POP_FINDNEXTFILE
 #endif
 #endif // SALAMANDER_RESTORE_WINAPI_MACROS
+// UTF-8 aware DrawText: plug-in UI strings (paths, file names, labels) are kept as UTF-8, so convert
+// to UTF-16 and call DrawTextW. The ANSI DrawText would reinterpret the bytes through the legacy code
+// page and mangle diacritics (and could cut a multi-byte sequence when truncating with DT_*_ELLIPSIS).
+static int DrawTextUtf8Local(HDC hDC, const char* text, int textLen, LPRECT rect, UINT format)
+{
+    if (text == NULL)
+        return 0;
+    if (textLen == -1)
+        textLen = (int)strlen(text);
+    int wideLen = MultiByteToWideChar(CP_UTF8, 0, text, textLen, NULL, 0);
+    if (wideLen <= 0)
+        return DrawTextW(hDC, L"", 0, rect, format);
+    WCHAR* wideText = (WCHAR*)malloc((size_t)(wideLen + 1) * sizeof(WCHAR));
+    if (wideText == NULL)
+        return 0;
+    MultiByteToWideChar(CP_UTF8, 0, text, textLen, wideText, wideLen + 1);
+    wideText[wideLen] = 0;
+    int result = DrawTextW(hDC, wideText, wideLen, rect, format);
+    free(wideText);
+    return result;
+}
 #endif // SALAMANDER_UTF8_WINAPI
 

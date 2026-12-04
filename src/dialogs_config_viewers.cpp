@@ -3347,7 +3347,7 @@ CCfgPageChangeDrive::DialogProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
             RECT dr = r;
             char text[] = " :";
             text[0] = FIRST_DRIVE + lpdis->itemID;
-            DrawText(hDC, text, 2, &dr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            DrawTextUtf8(hDC, text, 2, &dr, DT_CENTER | DT_VCENTER | DT_SINGLELINE); // drive letter (ASCII), kept on the UTF-8 path for consistency
 
             if (lpdis->itemState & ODS_FOCUS)
             {

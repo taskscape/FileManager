@@ -50,7 +50,7 @@ int CRendererWindow::ComputeExtents(HDC hDC, SIZE& s, BOOL value, BOOL computeHe
         {
             const char* str = value ? item->Value : item->Name;
             SelectObject(hDC, value ? HBoldFont : HNormalFont);
-            DrawText(hDC, str, (int)strlen(str), &r, DT_CALCRECT | DT_SINGLELINE | DT_WORDBREAK | DT_LEFT);
+            DrawTextUtf8Local(hDC, str, (int)strlen(str), &r, DT_CALCRECT | DT_SINGLELINE | DT_WORDBREAK | DT_LEFT); // UTF-8 text
 
             if (s.cx < r.right)
                 s.cx = r.right;
@@ -62,7 +62,7 @@ int CRendererWindow::ComputeExtents(HDC hDC, SIZE& s, BOOL value, BOOL computeHe
         else if (item->Name && computeHeaderWidth) // compute the required header width (sometimes it can be wider than name+value together)
         {
             SelectObject(hDC, HBoldFont);
-            DrawText(hDC, item->Name, (int)strlen(item->Name), &r, DT_CALCRECT | DT_SINGLELINE | DT_LEFT);
+            DrawTextUtf8Local(hDC, item->Name, (int)strlen(item->Name), &r, DT_CALCRECT | DT_SINGLELINE | DT_LEFT); // UTF-8 name
 
             if (headerWidth < r.right)
                 headerWidth = r.right;

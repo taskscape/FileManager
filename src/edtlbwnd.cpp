@@ -3,6 +3,7 @@
 // CommentsTranslationProject: TRANSLATED
 
 #include "precomp.h"
+#include "utf8gui.h" // DrawTextExUtf8: edit list-box item text is UTF-8 (end-ellipsis must cut on char boundaries)
 
 #include "edtlbwnd.h"
 #include "gui.h"
@@ -657,10 +658,11 @@ void CEditListBox::OnDrawItem(LPARAM lParam)
                     hOldFont = (HFONT)SelectObject(lpdis->hDC, HBoldFont);
                 else
                     hOldFont = (HFONT)SelectObject(lpdis->hDC, HNormalFont);
-                DrawTextEx(lpdis->hDC, Buffer,
-                           -1, &itemRect,
-                           DT_NOPREFIX | DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS,
-                           &dtp);
+                // UTF-8 item text: convert so diacritics render and DT_END_ELLIPSIS cuts on char boundaries
+                DrawTextExUtf8(lpdis->hDC, Buffer,
+                               -1, &itemRect,
+                               DT_NOPREFIX | DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS,
+                               &dtp);
                 SelectObject(lpdis->hDC, hOldFont);
                 SetTextColor(lpdis->hDC, oldColor);
                 SetBkMode(lpdis->hDC, oldBkMode);

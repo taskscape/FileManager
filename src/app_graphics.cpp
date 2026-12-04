@@ -185,28 +185,47 @@ void UpdateDefaultColors(SALCOLOR* colors, CHighlightMasks* highlightMasks, BOOL
 #define COLOR_HOTLIGHT 26 // winuser.h
 
         // panel captions (active/inactive)
+        //
+        // Default look: the directory-line path sits on a deliberate deep blue-gray bar with white
+        // text. This guarantees high path contrast instead of inheriting the system caption colors,
+        // which on modern Windows are a light blue-gray that leaves dark path text low-contrast and
+        // hard to read. The active bar is darker than the inactive one so the focused panel stays
+        // obvious. In Windows High Contrast mode we defer to the system caption colors so
+        // accessibility themes keep working.
+        BOOL highContrastCaption = FALSE;
+        {
+            HIGHCONTRAST hc;
+            hc.cbSize = sizeof(hc);
+            if (SystemParametersInfo(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0))
+                highContrastCaption = (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
+        }
 
         // active panel caption: BACKGROUND
         if (GetFValue(colors[ACTIVE_CAPTION_BK]) & SCF_DEFAULT)
-            SetRGBPart(&colors[ACTIVE_CAPTION_BK], GetSysColor(COLOR_ACTIVECAPTION));
+            SetRGBPart(&colors[ACTIVE_CAPTION_BK], highContrastCaption ? GetSysColor(COLOR_ACTIVECAPTION) : RGB(63, 94, 125));
         // active panel caption: TEXT
         if (GetFValue(colors[ACTIVE_CAPTION_FG]) & SCF_DEFAULT)
-            SetRGBPart(&colors[ACTIVE_CAPTION_FG], GetSysColor(COLOR_CAPTIONTEXT));
+            SetRGBPart(&colors[ACTIVE_CAPTION_FG], highContrastCaption ? GetSysColor(COLOR_CAPTIONTEXT) : RGB(255, 255, 255));
         // inactive panel caption: BACKGROUND
         if (GetFValue(colors[INACTIVE_CAPTION_BK]) & SCF_DEFAULT)
-            SetRGBPart(&colors[INACTIVE_CAPTION_BK], GetSysColor(COLOR_INACTIVECAPTION));
+            SetRGBPart(&colors[INACTIVE_CAPTION_BK], highContrastCaption ? GetSysColor(COLOR_INACTIVECAPTION) : RGB(90, 113, 135));
         // inactive panel caption: TEXT
         if (GetFValue(colors[INACTIVE_CAPTION_FG]) & SCF_DEFAULT)
         {
-            // we prefer the same text color as for the active caption, but sometimes this color is too
-            // close to the background color, then we try the text color for the inactive caption
-            COLORREF clrBk = GetCOLORREF(colors[INACTIVE_CAPTION_BK]);
-            COLORREF clrFgAc = GetSysColor(COLOR_CAPTIONTEXT);
-            COLORREF clrFgIn = GetSysColor(COLOR_INACTIVECAPTIONTEXT);
-            BYTE grayBk = GetGrayscaleFromRGB(GetRValue(clrBk), GetGValue(clrBk), GetBValue(clrBk));
-            BYTE grayFgAc = GetGrayscaleFromRGB(GetRValue(clrFgAc), GetGValue(clrFgAc), GetBValue(clrFgAc));
-            BYTE grayFgIn = GetGrayscaleFromRGB(GetRValue(clrFgIn), GetGValue(clrFgIn), GetBValue(clrFgIn));
-            SetRGBPart(&colors[INACTIVE_CAPTION_FG], (abs(grayFgAc - grayBk) >= abs(grayFgIn - grayBk)) ? clrFgAc : clrFgIn);
+            if (!highContrastCaption)
+                SetRGBPart(&colors[INACTIVE_CAPTION_FG], RGB(255, 255, 255)); // white, matching the active caption
+            else
+            {
+                // high contrast: prefer the active-caption text color, but if it is too close to the
+                // background fall back to the system inactive-caption text color
+                COLORREF clrBk = GetCOLORREF(colors[INACTIVE_CAPTION_BK]);
+                COLORREF clrFgAc = GetSysColor(COLOR_CAPTIONTEXT);
+                COLORREF clrFgIn = GetSysColor(COLOR_INACTIVECAPTIONTEXT);
+                BYTE grayBk = GetGrayscaleFromRGB(GetRValue(clrBk), GetGValue(clrBk), GetBValue(clrBk));
+                BYTE grayFgAc = GetGrayscaleFromRGB(GetRValue(clrFgAc), GetGValue(clrFgAc), GetBValue(clrFgAc));
+                BYTE grayFgIn = GetGrayscaleFromRGB(GetRValue(clrFgIn), GetGValue(clrFgIn), GetBValue(clrFgIn));
+                SetRGBPart(&colors[INACTIVE_CAPTION_FG], (abs(grayFgAc - grayBk) >= abs(grayFgIn - grayBk)) ? clrFgAc : clrFgIn);
+            }
         }
 
         // hot item colors

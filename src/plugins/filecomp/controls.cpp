@@ -92,7 +92,7 @@ CFileHeaderWindow::WindowProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         strncpy_s(buff, _countof(buff), Text, _TRUNCATE);
         PathCompactPath(dc, buff, r.right - r.left);
 
-        DrawText(dc, buff, -1, &r, /*DT_PATH_ELLIPSIS | */ DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextUtf8Local(dc, buff, -1, &r, /*DT_PATH_ELLIPSIS | */ DT_SINGLELINE | DT_NOPREFIX); // UTF-8 path/label
         SetBkColor(dc, oldBkColor);
         SetTextColor(dc, oldTexColor);
         SelectObject(dc, oldFont);

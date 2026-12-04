@@ -670,7 +670,7 @@ CMessageBox::DialogProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
         // test the average character width of the font
         const char* FONT_TEST_TEXT = "ABCDEabcde12345";
         RECT fontR = {0};
-        DrawText(hDC, FONT_TEST_TEXT, -1, &fontR, DT_CALCRECT | DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextUtf8(hDC, FONT_TEST_TEXT, -1, &fontR, DT_CALCRECT | DT_LEFT | DT_SINGLELINE | DT_NOPREFIX); // measure via the UTF-8 path for consistency
         int fontCharWidth = (fontR.right - fontR.left) / (int)strlen(FONT_TEST_TEXT);
         int fontCharHeight = fontR.bottom - fontR.top;
 

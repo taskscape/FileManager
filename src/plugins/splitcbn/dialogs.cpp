@@ -754,7 +754,7 @@ namespace combine
                 r.left += 21;
                 SetTextColor(hDC, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
                 SetBkMode(hDC, TRANSPARENT);
-                DrawText(hDC, pid->text, -1, &r, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+                DrawTextUtf8Local(hDC, pid->text, -1, &r, DT_SINGLELINE | DT_LEFT | DT_VCENTER); // UTF-8 text
                 r.left -= 21;
             }
             if (focused)

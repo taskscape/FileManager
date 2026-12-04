@@ -79,7 +79,7 @@ LRESULT CALLBACK TextControlProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPa
         int prevBkMode = SetBkMode(ps.hdc, TRANSPARENT);
         int len = GetWindowText(hWnd, txt, MAX_PATH);
         // Window text is terminated by GetWindowText before GDI receives its character count.
-        DrawText(ps.hdc, txt, static_cast<int>(strlen(txt)), &r, format);
+        DrawTextUtf8Local(ps.hdc, txt, static_cast<int>(strlen(txt)), &r, format); // UTF-8 path/label
         SetBkMode(ps.hdc, prevBkMode);
         SelectObject(ps.hdc, hOldFont);
         EndPaint(hWnd, &ps);
