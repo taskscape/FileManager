@@ -1,0 +1,35 @@
+//****************************************************************************
+//
+// Copyright (c) 2026 Taskscape Ltd
+//
+// This is a part of the File Manager SDK library.
+//
+//****************************************************************************
+
+//
+// lang.rc2 - resources Microsoft Visual C++ does not edit directly
+//
+
+#ifdef APSTUDIO_INVOKED
+#error this file is not editable by Microsoft Visual C++
+#endif //APSTUDIO_INVOKED
+
+/////////////////////////////////////////////////////////////////////////////
+// Add manually edited resources here...
+
+#include "..\versinfo.rh2"
+#include "versinfo.rc2"
+
+STRINGTABLE
+{
+ IDS_PLUGINNAME,             "MCP Server"
+ IDS_ABOUT,                  "About Plugin"
+ IDS_PLUGIN_DESCRIPTION,     "Exposes File Manager file and FTP operations to Model Context Protocol clients over a loopback connection."
+ IDS_PLUGIN_HOME,            "www.taskscape.com"
+ IDS_MENU_START,             "&Start Server"
+ IDS_MENU_STOP,              "S&top Server"
+ IDS_MENU_STATUS,            "Server &Status..."
+ IDS_MENU_COPYTOKEN,         "&Copy Token"
+ IDS_MENU_CONFIG,            "C&onfiguration..."
+ IDS_NOT_IMPLEMENTED,        "This feature is not implemented yet in this build."
+}

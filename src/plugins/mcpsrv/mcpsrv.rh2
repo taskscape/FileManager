@@ -1,0 +1,36 @@
+//****************************************************************************
+//
+// Copyright (c) 2026 Taskscape Ltd
+//
+// This is a part of the File Manager SDK library.
+//
+//****************************************************************************
+
+// WARNING: cannot be replaced by "#pragma once" because it is included from .rc file and it seems resource compiler does not support "#pragma once"
+#ifndef __MCPSRV_RH2
+#define __MCPSRV_RH2
+
+#if defined(APSTUDIO_INVOKED) && !defined(APSTUDIO_READONLY_SYMBOLS)
+#error this file is not editable by Microsoft Visual C++
+#endif //defined(APSTUDIO_INVOKED) && !defined(APSTUDIO_READONLY_SYMBOLS)
+
+// String resources (shared ids between the SPL and the .slg language modules)
+#define IDS_PLUGINNAME           46
+#define IDS_ABOUT                47
+#define IDS_PLUGIN_DESCRIPTION   48
+#define IDS_PLUGIN_HOME          49
+#define IDS_MENU_START           50
+#define IDS_MENU_STOP            51
+#define IDS_MENU_STATUS          52
+#define IDS_MENU_COPYTOKEN       53
+#define IDS_MENU_CONFIG          54
+#define IDS_NOT_IMPLEMENTED      55
+
+// Help context ids (one per menu command)
+#define IDH_START                900
+#define IDH_STOP                 901
+#define IDH_STATUS               902
+#define IDH_COPYTOKEN            903
+#define IDH_CONFIG               904
+
+#endif // __MCPSRV_RH2

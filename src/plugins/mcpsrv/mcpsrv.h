@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: 2026 Taskscape Ltd
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//****************************************************************************
+//
+// Copyright (c) 2026 Taskscape Ltd
+//
+// This is a part of the File Manager SDK library.
+//
+//****************************************************************************
+
+#pragma once
+
+// Global data
+extern HINSTANCE DLLInstance; // Handle to SPL - language-independent resources
+extern HINSTANCE HLanguage;   // Handle to SLG - language-dependent resources
+
+// Salamander general interface - available from Salamander launch until the plugin shuts down
+extern CSalamanderGeneralAbstract* SalamanderGeneral;
+
+char* LoadStr(int resID);
+
+// Plugin menu commands. IDs are frozen (mcp-spec.md C.5.2) so help mapping,
+// translations, and UI tests can refer to them across versions.
+#define CMD_START 1
+#define CMD_STOP 2
+#define CMD_STATUS 3
+#define CMD_COPY_TOKEN 4
+#define CMD_CONFIG 5
+
+// Persisted configuration. T0.1 scaffolds only the load/save plumbing so
+// FUNCTION_LOADSAVECONFIGURATION is exercised; the full option set in
+// mcp-spec.md C.7 is filled in by T4.1.
+struct CMcpConfig
+{
+    int Version;   // config schema version (CURRENT_CONFIG_VERSION)
+    int AutoStart; // start the loopback server on plugin load (0 = no)
+    int PortMode;  // 0 = ephemeral, 1 = fixed Port
+    int Port;      // fixed port when PortMode == 1
+};
+
+extern CMcpConfig Config;
+
+//
+// ****************************************************************************
+// CPluginInterface
+//
+
+// MCP Server commands shown in Salamander's Plugins menu.
+class CPluginInterfaceForMenuExt : public CPluginInterfaceForMenuExtAbstract
+{
+public:
+    virtual DWORD WINAPI GetMenuItemState(int id, DWORD eventMask) { return 0; }
+    virtual BOOL WINAPI ExecuteMenuItem(CSalamanderForOperationsAbstract* salamander, HWND parent,
+                                        int id, DWORD eventMask);
+    virtual BOOL WINAPI HelpForMenuItem(HWND parent, int id);
+    virtual void WINAPI BuildMenu(HWND parent, CSalamanderBuildMenuAbstract* salamander) {}
+};
+
+// Plugin entry point that registers MCP Server with Salamander.
+class CPluginInterface : public CPluginInterfaceAbstract
+{
+public:
+    virtual void WINAPI About(HWND parent);
+
+    // T0.1: no threads or windows exist yet, so unload is unconditionally clean.
+    // T4.6 replaces this with listener shutdown and worker join.
+    virtual BOOL WINAPI Release(HWND parent, BOOL force) { return TRUE; }
+
+    virtual void WINAPI LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistryAbstract* registry);
+    virtual void WINAPI SaveConfiguration(HWND parent, HKEY regKey, CSalamanderRegistryAbstract* registry);
+    virtual void WINAPI Configuration(HWND parent);
+
+    virtual void WINAPI Connect(HWND parent, CSalamanderConnectAbstract* salamander);
+
+    virtual void WINAPI ReleasePluginDataInterface(CPluginDataInterfaceAbstract* pluginData) {}
+
+    virtual CPluginInterfaceForArchiverAbstract* WINAPI GetInterfaceForArchiver() { return NULL; }
+    virtual CPluginInterfaceForViewerAbstract* WINAPI GetInterfaceForViewer() { return NULL; }
+    virtual CPluginInterfaceForMenuExtAbstract* WINAPI GetInterfaceForMenuExt();
+    virtual CPluginInterfaceForFSAbstract* WINAPI GetInterfaceForFS() { return NULL; }
+    virtual CPluginInterfaceForThumbLoaderAbstract* WINAPI GetInterfaceForThumbLoader() { return NULL; }
+
+    virtual void WINAPI Event(int event, DWORD param) {}
+    virtual void WINAPI ClearHistory(HWND parent) {}
+    virtual void WINAPI AcceptChangeOnPathNotification(const char* path, BOOL includingSubdirs) {}
+
+    virtual void WINAPI PasswordManagerEvent(HWND parent, int event) {}
+};
+
+// Plugin interface provided to Salamander
+extern CPluginInterface PluginInterface;
+
+// Opens the About window
+void OnAbout(HWND hParent);

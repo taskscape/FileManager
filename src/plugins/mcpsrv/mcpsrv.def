@@ -1,0 +1,4 @@
+LIBRARY MCPSRV.SPL
+
+EXPORTS SalamanderPluginEntry
+EXPORTS SalamanderPluginGetReqVer
