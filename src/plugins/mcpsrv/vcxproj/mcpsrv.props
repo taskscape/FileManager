@@ -5,9 +5,14 @@
   <PropertyGroup Label="UserMacros"></PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <!-- '..' is the plug-in root, so files in subfolders (server\, later engine\)
-           resolve "precomp.h" and "server\*.h" the same way as top-level files. -->
-      <AdditionalIncludeDirectories>..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <!-- '..' is the plug-in root, so files in subfolders (server\, bridge\,
+           later engine\) resolve "precomp.h", "server\*.h" and "bridge\*.h" the
+           same way as top-level files. '..\..' is the plug-ins root, so a
+           first-party consumer can include another plug-in's private contract
+           header by a plug-in-qualified path, e.g. "ftp/ftpautomation.h": the
+           FTP automation interface (mcp-spec.md C.4.1), consumed by the T0.4
+           resolver under bridge\. -->
+      <AdditionalIncludeDirectories>..;..\..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WINVER=0x0601;_WIN32_WINNT=0x0601;_WIN32_IE=0x0800;_CRT_SECURE_NO_WARNINGS;_SCL_SECURE_NO_WARNINGS;_CRT_SECURE_CPP_OVERLOAD_STANDARD_NAMES;_CRT_SECURE_CPP_OVERLOAD_STANDARD_NAMES_COUNT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ResourceCompile>

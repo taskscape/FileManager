@@ -78,6 +78,9 @@
     <ClCompile Include="..\ftp.cpp">
       <Filter>cpp</Filter>
     </ClCompile>
+    <ClCompile Include="..\ftpautomation.cpp">
+      <Filter>cpp</Filter>
+    </ClCompile>
     <ClCompile Include="..\ftp2.cpp">
       <Filter>cpp</Filter>
     </ClCompile>
@@ -168,6 +171,9 @@
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\ftp.h">
+      <Filter>h</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ftpautomation.h">
       <Filter>h</Filter>
     </ClInclude>
     <ClInclude Include="..\ftputils.h">

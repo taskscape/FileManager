@@ -144,6 +144,13 @@ jobs:
         # Same invocation as scripts/runtests.ps1: shared specifications are untrusted input.
         run: .\tools\test-handoff-spec-parser.ps1 -Architecture x64
 
+      - name: Exercise MCP Server FTP automation interface resolution (T0.4)
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: proves ftp.spl's versioned
+        # GetFTPAutomationInterface export resolves order-independently and
+        # degrades cleanly (mcp-spec.md C.4.1).
+        run: .\tools\test-ftp-automation-resolution.ps1 -Architecture x64
+
       - name: Register MSVC problem matcher
         # This reviewed commit replaces the mutable master branch in PR builds.
         uses: ammaraskar/msvc-problem-matcher@541aa4360062d76d9620af6b8bd35cfa0c5ef19f

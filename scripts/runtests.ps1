@@ -1109,6 +1109,11 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-handoff-spec-parser.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-handoff-spec-parser.ps1 ($architecture)"
+    # MCP Server <-> FTP automation interface resolution spike (mcp-spec.md T0.4 / C.4.1):
+    # the export must resolve and negotiate versions on every shipped bitness.
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-ftp-automation-resolution.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-ftp-automation-resolution.ps1 ($architecture)"
 }
 
 $cmarkSkipReason = $null
