@@ -7,13 +7,15 @@
 //
 // This is a part of the File Manager SDK library.
 //
-// Plugins-menu command handling. T0.1 scaffold: the commands are registered
-// and routed, but each reports "not yet implemented" until the server,
-// status window, and configuration dialog land (mcp-spec.md Part B, Phase 4).
+// Plugins-menu command handling. T0.2 wires Start / Stop / Status to the
+// loopback listener (CMcpServer); Copy Token and Configuration remain "not yet
+// implemented" until their later phases (mcp-spec.md Part B, Phase 4).
 //
 //****************************************************************************
 
 #include "precomp.h"
+
+#include "server/listener.h"
 
 // ****************************************************************************
 // MENU SECTION
@@ -25,15 +27,73 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
 {
     CALL_STACK_MESSAGE3("CPluginInterfaceForMenuExt::ExecuteMenuItem( , , %d, %X)", id, eventMask);
 
+    // All menu commands run on the main thread; the server serializes internally
+    // and offloads the blocking accept loop to a worker (mcp-spec.md C.5.3).
     switch (id)
     {
     case CMD_START:
+    {
+        if (MCPServer.IsRunning())
+        {
+            // Single instance (C.5.3): a second Start just reports the live endpoint.
+            char endpoint[64];
+            MCPServer.GetEndpoint(endpoint, sizeof(endpoint));
+            char msg[256];
+            _snprintf_s(msg, _TRUNCATE, LoadStr(IDS_SERVER_ALREADY_RUNNING), endpoint);
+            SalamanderGeneral->ShowMessageBox(msg, LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+            break;
+        }
+        char err[256];
+        if (MCPServer.Start(Config.PortMode, Config.Port, err, sizeof(err)))
+        {
+            char endpoint[64];
+            MCPServer.GetEndpoint(endpoint, sizeof(endpoint));
+            // The token is surfaced here and in Status so a client can be configured;
+            // it is minted fresh on every Start and never persisted (C.6.2/C.7).
+            char token[MCP_TOKEN_HEX_LEN + 1];
+            MCPServer.GetToken(token, sizeof(token));
+            char msg[512];
+            _snprintf_s(msg, _TRUNCATE, LoadStr(IDS_SERVER_STARTED), endpoint, token);
+            SalamanderGeneral->ShowMessageBox(msg, LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+        }
+        else
+        {
+            char msg[512];
+            _snprintf_s(msg, _TRUNCATE, LoadStr(IDS_SERVER_START_FAILED), err);
+            SalamanderGeneral->ShowMessageBox(msg, LoadStr(IDS_PLUGINNAME), MSGBOX_ERROR);
+        }
+        break;
+    }
+
     case CMD_STOP:
+        if (!MCPServer.IsRunning())
+            SalamanderGeneral->ShowMessageBox(LoadStr(IDS_SERVER_NOT_RUNNING), LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+        else
+        {
+            MCPServer.Stop(FALSE);
+            SalamanderGeneral->ShowMessageBox(LoadStr(IDS_SERVER_STOPPED), LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+        }
+        break;
+
     case CMD_STATUS:
+        if (MCPServer.IsRunning())
+        {
+            char endpoint[64];
+            MCPServer.GetEndpoint(endpoint, sizeof(endpoint));
+            char token[MCP_TOKEN_HEX_LEN + 1];
+            MCPServer.GetToken(token, sizeof(token));
+            char msg[512];
+            _snprintf_s(msg, _TRUNCATE, LoadStr(IDS_STATUS_RUNNING), endpoint, token, MCPServer.GetAcceptedCount());
+            SalamanderGeneral->ShowMessageBox(msg, LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+        }
+        else
+            SalamanderGeneral->ShowMessageBox(LoadStr(IDS_STATUS_STOPPED), LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+        break;
+
     case CMD_COPY_TOKEN:
     case CMD_CONFIG:
-        // Placeholder until the corresponding feature is implemented; keeps the
-        // menu wiring verifiable now without pretending the server exists.
+        // Not yet implemented: Copy Token (needs the clipboard helper) and the
+        // Configuration dialog land in their later phases (mcp-spec.md C.8, T4.1).
         SalamanderGeneral->ShowMessageBox(LoadStr(IDS_NOT_IMPLEMENTED), LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
         break;
 

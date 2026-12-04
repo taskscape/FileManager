@@ -1,0 +1,338 @@
+// SPDX-FileCopyrightText: 2026 Taskscape Ltd
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//****************************************************************************
+//
+// Copyright (c) 2026 Taskscape Ltd
+//
+// This is a part of the File Manager SDK library.
+//
+// Loopback MCP server listener skeleton. See listener.h for the phase scope.
+// Threading model follows mcp-spec.md C.5.3: public methods run on the main
+// (menu) thread; the blocking accept loop runs on a CThreadQueue worker so the
+// host message loop never blocks, and the worker is stopped cooperatively
+// (manual-reset stop event) and joined without TerminateThread.
+//
+//****************************************************************************
+
+#include "precomp.h"
+
+#include "server/listener.h"
+
+// ws2_32.lib (sockets) and bcrypt.lib (CNG, via security.cpp) are also added to
+// the project link inputs; the pragma keeps the dependency visible at the use site.
+#pragma comment(lib, "ws2_32.lib")
+
+// The single listener instance; menu commands (menu.cpp) and Release (mcpsrv.cpp)
+// drive it. Constructed at load, destroyed at unload (idempotent Stop guards both).
+CMcpServer MCPServer;
+
+CMcpServer::CMcpServer()
+    : Workers("MCPServer Listener"), WorkerThread(NULL), ListenSock(INVALID_SOCKET),
+      Running(FALSE), WsaStarted(FALSE), BoundPort(0), AcceptedCount(0)
+{
+    InitializeCriticalSection(&CS);
+    Token[0] = 0;
+}
+
+CMcpServer::~CMcpServer()
+{
+    // Release() stops us during normal unload, so in that case there is nothing to
+    // do here. Only if that path was somehow skipped do we fall back to Stop() to
+    // avoid leaking the socket/worker; guarding on Running keeps the common case
+    // free of CALL_STACK/host calls, which a global destructor must not rely on
+    // once the host debug interface may be gone.
+    if (Running)
+        Stop(TRUE);
+    DeleteCriticalSection(&CS);
+}
+
+BOOL CMcpServer::OpenListenSocket(int portMode, int port, char* errBuf, int errBufSize)
+{
+    // Loopback-only bind (mcp-spec.md C.6.1): INADDR_LOOPBACK, never INADDR_ANY,
+    // so the port is unreachable from any non-local interface.
+    sockaddr_in addr;
+    ZeroMemory(&addr, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    // PortMode 1 = fixed configured port (C.7); otherwise ephemeral (OS picks via 0).
+    unsigned short wantPort = 0;
+    if (portMode == 1 && port > 0 && port <= 65535)
+        wantPort = (unsigned short)port;
+    addr.sin_port = htons(wantPort);
+
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET)
+    {
+        if (errBuf != NULL)
+            _snprintf_s(errBuf, errBufSize, _TRUNCATE, "Could not create a socket (WSA error %d).", WSAGetLastError());
+        return FALSE;
+    }
+
+    // Intentionally no SO_REUSEADDR: on Windows it would let another local process
+    // hijack the bound loopback port, defeating the single-owner security model.
+    if (bind(s, (const sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR)
+    {
+        int e = WSAGetLastError();
+        closesocket(s);
+        if (errBuf != NULL)
+            _snprintf_s(errBuf, errBufSize, _TRUNCATE, "Could not bind 127.0.0.1:%u (WSA error %d).", wantPort, e);
+        return FALSE;
+    }
+
+    if (listen(s, SOMAXCONN) == SOCKET_ERROR)
+    {
+        int e = WSAGetLastError();
+        closesocket(s);
+        if (errBuf != NULL)
+            _snprintf_s(errBuf, errBufSize, _TRUNCATE, "Could not listen on the loopback socket (WSA error %d).", e);
+        return FALSE;
+    }
+
+    // Resolve the effective port (ephemeral mode binds port 0, so the real port is
+    // only known after bind) for display in Start/Status and the endpoint URL.
+    sockaddr_in bound;
+    int boundLen = (int)sizeof(bound);
+    ZeroMemory(&bound, sizeof(bound));
+    if (getsockname(s, (sockaddr*)&bound, &boundLen) == SOCKET_ERROR)
+    {
+        int e = WSAGetLastError();
+        closesocket(s);
+        if (errBuf != NULL)
+            _snprintf_s(errBuf, errBufSize, _TRUNCATE, "Could not read the bound port (WSA error %d).", e);
+        return FALSE;
+    }
+
+    BoundPort = (int)ntohs(bound.sin_port);
+    ListenSock = s;
+    return TRUE;
+}
+
+void CMcpServer::CloseListenSocket()
+{
+    if (ListenSock != INVALID_SOCKET)
+    {
+        closesocket(ListenSock);
+        ListenSock = INVALID_SOCKET;
+    }
+    BoundPort = 0;
+}
+
+BOOL CMcpServer::Start(int portMode, int port, char* errBuf, int errBufSize)
+{
+    CALL_STACK_MESSAGE3("CMcpServer::Start(%d, %d, ,)", portMode, port);
+    if (errBuf != NULL && errBufSize > 0)
+        errBuf[0] = 0;
+
+    EnterCriticalSection(&CS);
+
+    // Single-instance (C.5.3): a second Start is a success no-op; the caller
+    // focuses/reports the existing endpoint instead of binding twice.
+    if (Running)
+    {
+        LeaveCriticalSection(&CS);
+        return TRUE;
+    }
+
+    // Mint the session token first: fail closed if CNG cannot produce one, so the
+    // listener never comes up without a valid credential (C.6.2).
+    if (!McpMintSessionToken(Token, sizeof(Token)))
+    {
+        Token[0] = 0;
+        if (errBuf != NULL)
+            _snprintf_s(errBuf, errBufSize, _TRUNCATE, "Could not generate a session token.");
+        LeaveCriticalSection(&CS);
+        return FALSE;
+    }
+
+    if (!WsaStarted)
+    {
+        WSADATA wsaData;
+        int r = WSAStartup(MAKEWORD(2, 2), &wsaData);
+        if (r != 0)
+        {
+            SecureZeroMemory(Token, sizeof(Token));
+            Token[0] = 0;
+            if (errBuf != NULL)
+                _snprintf_s(errBuf, errBufSize, _TRUNCATE, "Winsock initialization failed (error %d).", r);
+            LeaveCriticalSection(&CS);
+            return FALSE;
+        }
+        WsaStarted = TRUE;
+    }
+
+    if (!OpenListenSocket(portMode, port, errBuf, errBufSize))
+    {
+        WSACleanup();
+        WsaStarted = FALSE;
+        SecureZeroMemory(Token, sizeof(Token));
+        Token[0] = 0;
+        LeaveCriticalSection(&CS);
+        return FALSE;
+    }
+
+    AcceptedCount = 0;
+
+    // Launch the accept loop on a CThreadQueue worker (no raw CreateThread; C.5.3).
+    WorkerThread = Workers.StartThread(AcceptLoopBody, this);
+    if (WorkerThread == NULL)
+    {
+        CloseListenSocket();
+        WSACleanup();
+        WsaStarted = FALSE;
+        SecureZeroMemory(Token, sizeof(Token));
+        Token[0] = 0;
+        if (errBuf != NULL)
+            _snprintf_s(errBuf, errBufSize, _TRUNCATE, "Could not start the listener thread.");
+        LeaveCriticalSection(&CS);
+        return FALSE;
+    }
+
+    Running = TRUE;
+    LeaveCriticalSection(&CS);
+    return TRUE;
+}
+
+void CMcpServer::Stop(BOOL force)
+{
+    CALL_STACK_MESSAGE2("CMcpServer::Stop(%d)", force);
+    // 'force' is reserved for the Release/critical-shutdown contract (C.5.3 #5).
+    // The skeleton has only the accept worker, which always stops promptly via the
+    // cooperative stop event, so forced operation-abort (CThreadQueue::KillAll)
+    // is not needed until long-running operations exist (T4.6).
+    (void)force;
+
+    EnterCriticalSection(&CS);
+    if (!Running)
+    {
+        LeaveCriticalSection(&CS);
+        return;
+    }
+    // Report stopped immediately and hand off the worker handle, then release the
+    // lock before the blocking join so no query stalls behind it (the worker never
+    // takes CS, so there is no lock-ordering hazard either way).
+    Running = FALSE;
+    HANDLE worker = WorkerThread;
+    WorkerThread = NULL;
+    LeaveCriticalSection(&CS);
+
+    if (worker != NULL)
+        Workers.KillThread(worker); // signals the stop event, then safe-joins (no TerminateThread)
+
+    EnterCriticalSection(&CS);
+    CloseListenSocket();
+    if (WsaStarted)
+    {
+        WSACleanup();
+        WsaStarted = FALSE;
+    }
+    // The session token dies with the server (C.6.2); clear it from memory.
+    SecureZeroMemory(Token, sizeof(Token));
+    Token[0] = 0;
+    AcceptedCount = 0;
+    LeaveCriticalSection(&CS);
+}
+
+BOOL CMcpServer::IsRunning()
+{
+    EnterCriticalSection(&CS);
+    BOOL r = Running;
+    LeaveCriticalSection(&CS);
+    return r;
+}
+
+void CMcpServer::GetEndpoint(char* buf, int bufSize)
+{
+    if (buf == NULL || bufSize <= 0)
+        return;
+    EnterCriticalSection(&CS);
+    // Loopback host is fixed; only the port varies (C.6.1).
+    _snprintf_s(buf, bufSize, _TRUNCATE, "http://127.0.0.1:%d", BoundPort);
+    LeaveCriticalSection(&CS);
+}
+
+void CMcpServer::GetToken(char* buf, int bufSize)
+{
+    if (buf == NULL || bufSize <= 0)
+        return;
+    EnterCriticalSection(&CS);
+    lstrcpynA(buf, Token, bufSize);
+    LeaveCriticalSection(&CS);
+}
+
+unsigned CMcpServer::GetAcceptedCount()
+{
+    // Interlocked counter; a plain read is sufficient for a diagnostics display.
+    return (unsigned)AcceptedCount;
+}
+
+DWORD WINAPI CMcpServer::AcceptLoopBody(void* param, HANDLE stopEvent)
+{
+    ((CMcpServer*)param)->RunAcceptLoop(stopEvent);
+    return 0;
+}
+
+void CMcpServer::RunAcceptLoop(HANDLE stopEvent)
+{
+    CALL_STACK_MESSAGE1("CMcpServer::RunAcceptLoop()");
+
+    // Wait on the stop event and socket readiness together so shutdown is prompt
+    // and there is never an unbounded, non-stop-aware wait (mcp-spec.md C.6.5).
+    WSAEVENT acceptEvent = WSACreateEvent();
+    if (acceptEvent == WSA_INVALID_EVENT)
+        return;
+    // WSAEventSelect(FD_ACCEPT) also switches the listening socket to non-blocking.
+    if (WSAEventSelect(ListenSock, acceptEvent, FD_ACCEPT) == SOCKET_ERROR)
+    {
+        WSACloseEvent(acceptEvent);
+        return;
+    }
+
+    HANDLE waits[2];
+    waits[0] = stopEvent;
+    waits[1] = (HANDLE)acceptEvent;
+
+    for (;;)
+    {
+        DWORD w = WSAWaitForMultipleEvents(2, waits, FALSE, WSA_INFINITE, FALSE);
+        if (w == WSA_WAIT_EVENT_0) // stop requested
+            break;
+        if (w != WSA_WAIT_EVENT_0 + 1) // WSA_WAIT_FAILED or anything unexpected
+            break;
+
+        WSANETWORKEVENTS netEvents;
+        if (WSAEnumNetworkEvents(ListenSock, acceptEvent, &netEvents) == SOCKET_ERROR)
+            break;
+        if ((netEvents.lNetworkEvents & FD_ACCEPT) == 0)
+            continue;
+
+        // FD_ACCEPT is edge-triggered, so drain every connection queued since the
+        // last signal; re-check the stop event so an accept flood cannot delay stop.
+        for (;;)
+        {
+            if (WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0)
+                break;
+
+            sockaddr_storage peer;
+            int peerLen = (int)sizeof(peer);
+            SOCKET client = accept(ListenSock, (sockaddr*)&peer, &peerLen);
+            if (client == INVALID_SOCKET)
+                break; // WSAEWOULDBLOCK: no more pending connections
+
+            // Loopback-only enforcement (C.6.1): refuse any non-loopback peer at once.
+            if (!McpIsLoopbackSockAddr((sockaddr*)&peer, peerLen))
+            {
+                closesocket(client);
+                continue;
+            }
+
+            // T0.2 skeleton: HTTP/1.1 + SSE framing and MCP dispatch are not here yet
+            // (later phases, C.3). Record the accepted loopback connection and close
+            // it cleanly so the listener lifecycle is observable end to end.
+            InterlockedIncrement(&AcceptedCount);
+            closesocket(client);
+        }
+    }
+
+    WSACloseEvent(acceptEvent);
+}

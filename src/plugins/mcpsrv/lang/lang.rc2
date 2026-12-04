@@ -32,4 +32,11 @@ STRINGTABLE
  IDS_MENU_COPYTOKEN,         "&Copy Token"
  IDS_MENU_CONFIG,            "C&onfiguration..."
  IDS_NOT_IMPLEMENTED,        "This feature is not implemented yet in this build."
+ IDS_SERVER_STARTED,         "MCP server started.\n\nEndpoint:\t%s\nSession token:\t%s\n\nThe session token changes on every start and is required by MCP clients."
+ IDS_SERVER_START_FAILED,    "Could not start the MCP server.\n\n%s"
+ IDS_SERVER_ALREADY_RUNNING, "The MCP server is already running.\n\nEndpoint:\t%s"
+ IDS_SERVER_STOPPED,         "MCP server stopped."
+ IDS_SERVER_NOT_RUNNING,     "The MCP server is not running."
+ IDS_STATUS_RUNNING,         "MCP server: RUNNING\n\nEndpoint:\t%s\nSession token:\t%s\nAccepted connections:\t%u"
+ IDS_STATUS_STOPPED,         "MCP server: STOPPED\n\nUse Start Server to mint a session token and begin listening on 127.0.0.1."
 }

@@ -131,6 +131,10 @@
     </ClCompile>
     <ClCompile Include="..\menu.cpp">
     </ClCompile>
+    <ClCompile Include="..\server\listener.cpp">
+    </ClCompile>
+    <ClCompile Include="..\server\security.cpp">
+    </ClCompile>
     <ClCompile Include="..\precomp.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
@@ -160,6 +164,10 @@
     <ClInclude Include="..\..\shared\spl_vers.h">
     </ClInclude>
     <ClInclude Include="..\mcpsrv.h">
+    </ClInclude>
+    <ClInclude Include="..\server\listener.h">
+    </ClInclude>
+    <ClInclude Include="..\server\security.h">
     </ClInclude>
     <ClInclude Include="..\precomp.h">
     </ClInclude>

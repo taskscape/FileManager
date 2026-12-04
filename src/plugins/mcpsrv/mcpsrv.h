@@ -63,9 +63,10 @@ class CPluginInterface : public CPluginInterfaceAbstract
 public:
     virtual void WINAPI About(HWND parent);
 
-    // T0.1: no threads or windows exist yet, so unload is unconditionally clean.
-    // T4.6 replaces this with listener shutdown and worker join.
-    virtual BOOL WINAPI Release(HWND parent, BOOL force) { return TRUE; }
+    // T0.2: stops the loopback listener and joins its worker before unload
+    // (mcp-spec.md C.5.3 #5). T4.6 extends this to abort long-running operations
+    // and close the status/config windows once those exist.
+    virtual BOOL WINAPI Release(HWND parent, BOOL force);
 
     virtual void WINAPI LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistryAbstract* registry);
     virtual void WINAPI SaveConfiguration(HWND parent, HKEY regKey, CSalamanderRegistryAbstract* registry);

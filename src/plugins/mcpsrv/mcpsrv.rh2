@@ -25,6 +25,14 @@
 #define IDS_MENU_COPYTOKEN       53
 #define IDS_MENU_CONFIG          54
 #define IDS_NOT_IMPLEMENTED      55
+// Server lifecycle feedback (T0.2). Shared ids between the SPL and .slg modules.
+#define IDS_SERVER_STARTED       56
+#define IDS_SERVER_START_FAILED  57
+#define IDS_SERVER_ALREADY_RUNNING 58
+#define IDS_SERVER_STOPPED       59
+#define IDS_SERVER_NOT_RUNNING   60
+#define IDS_STATUS_RUNNING       61
+#define IDS_STATUS_STOPPED       62
 
 // Help context ids (one per menu command)
 #define IDH_START                900
