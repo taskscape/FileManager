@@ -19,6 +19,9 @@
     <Filter Include="bridge">
       <UniqueIdentifier>{e8f3a124-1b57-4c69-9d02-4a6b8e1f3c70}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine">
+      <UniqueIdentifier>{e5f8a129-7b3c-4ea4-96f2-8b0d4c1e3a57}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\mcpsrv.cpp">
@@ -35,6 +38,18 @@
     </ClCompile>
     <ClCompile Include="..\bridge\ftp_automation_resolver.cpp">
       <Filter>bridge</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\jsonrpc.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\mcp_session.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\tools.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\path_kind.cpp">
+      <Filter>engine</Filter>
     </ClCompile>
     <ClCompile Include="..\precomp.cpp">
       <Filter>cpp</Filter>
@@ -64,6 +79,24 @@
     </ClInclude>
     <ClInclude Include="..\..\ftp\ftpautomation.h">
       <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_engine.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_model.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\jsonrpc.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_session.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\tools.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\path_kind.h">
+      <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="..\precomp.h">
       <Filter>h</Filter>

@@ -1109,6 +1109,12 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-handoff-spec-parser.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-handoff-spec-parser.ps1 ($architecture)"
+    # The MCP protocol engine is host-independent (mcp-spec.md C.2.3) and must stay
+    # buildable and testable against in-memory doubles with only /I engine /I src
+    # and no plug-in/host/SDK libraries (the T0.2 acceptance).
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-engine.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-mcp-engine.ps1 ($architecture)"
     # MCP Server <-> FTP automation interface resolution spike (mcp-spec.md T0.4 / C.4.1):
     # the export must resolve and negotiate versions on every shipped bitness.
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-ftp-automation-resolution.ps1' `

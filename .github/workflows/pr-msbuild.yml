@@ -144,6 +144,12 @@ jobs:
         # Same invocation as scripts/runtests.ps1: shared specifications are untrusted input.
         run: .\tools\test-handoff-spec-parser.ps1 -Architecture x64
 
+      - name: Exercise MCP protocol engine boundary
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: the engine links with only
+        # /I engine /I src against in-memory doubles (mcp-spec.md T0.2).
+        run: .\tools\test-mcp-engine.ps1 -Architecture x64
+
       - name: Exercise MCP Server FTP automation interface resolution (T0.4)
         if: matrix.platform == 'x64'
         # Same invocation as scripts/runtests.ps1: proves ftp.spl's versioned

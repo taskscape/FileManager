@@ -143,6 +143,23 @@
     </ClCompile>
     <ClCompile Include="..\server\security.cpp">
     </ClCompile>
+    <!-- Host-independent engine (mcp-spec.md C.2.3). These translation units must
+         NOT use the plug-in PCH (they include no precomp.h / SDK / WinLib headers,
+         mcp-spec.md T0.2), so every configuration compiles them with
+         PrecompiledHeader=NotUsing. They still build into mcpsrv.spl (with /J),
+         proving the engine is char-signedness-agnostic in the real plug-in build. -->
+    <ClCompile Include="..\engine\jsonrpc.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\engine\mcp_session.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\engine\tools.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\engine\path_kind.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="..\precomp.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
@@ -180,6 +197,18 @@
     <ClInclude Include="..\server\listener.h">
     </ClInclude>
     <ClInclude Include="..\server\security.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_engine.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_model.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\jsonrpc.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_session.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\tools.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\path_kind.h">
     </ClInclude>
     <ClInclude Include="..\precomp.h">
     </ClInclude>
