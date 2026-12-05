@@ -20,6 +20,31 @@
 namespace mcp
 {
 
+namespace
+{
+
+// Supported MCP protocol revisions, newest (preferred) first. A client's
+// requested version is honored when it appears here; any other request is a
+// mismatch and the handshake reports kPreferredProtocolVersion instead (C.3.2).
+const char* const kSupportedProtocolVersions[] = {
+    kPreferredProtocolVersion, // 2025-11-05 — the server's preferred revision
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+};
+
+bool IsSupportedProtocolVersion(const std::string& version)
+{
+    for (const char* supported : kSupportedProtocolVersions)
+    {
+        if (version == supported)
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
 McpSession::McpSession(const McpEngineContext& context) : context_(context) {}
 
 void McpSession::Dispatch(const std::string& requestFrame, IMcpTransport& transport)
@@ -38,9 +63,10 @@ void McpSession::Dispatch(const std::string& requestFrame, IMcpTransport& transp
 
     const std::string& method = request.method;
 
-    // Notifications (no id) are never answered. The only one T0.2 acts on is the
-    // client's `initialized`; others are accepted and ignored. TODO(T1.2): full
-    // notification handling (e.g. cancellation).
+    // Notifications (no id) are never answered. `initialized` completes the
+    // handshake; any other notification is accepted and ignored per JSON-RPC.
+    // TODO(T2.x): act on notifications/cancelled once long-running operations
+    // exist to cancel.
     if (!request.hasId)
     {
         if (method == "notifications/initialized" || method == "initialized")
@@ -48,6 +74,9 @@ void McpSession::Dispatch(const std::string& requestFrame, IMcpTransport& transp
         return;
     }
 
+    // `initialize` and `ping` are always available; `shutdown` is always
+    // honored. Every other method requires a completed, version-agreed
+    // handshake (C.3.2 strict pre-initialize gating).
     if (method == "initialize")
     {
         HandleInitialize(request, transport);
@@ -58,21 +87,29 @@ void McpSession::Dispatch(const std::string& requestFrame, IMcpTransport& transp
         transport.Send(MakeResultFrame(request.id, JsonValue::Object()));
         return;
     }
-    if (method == "tools/list")
-    {
-        transport.Send(MakeResultFrame(request.id, BuildToolsListResult()));
-        return;
-    }
-    if (method == "tools/call")
-    {
-        HandleToolsCall(request, transport);
-        return;
-    }
     if (method == "shutdown")
     {
-        // Graceful shutdown acknowledgement; the host tears the transport down.
+        // Graceful shutdown (C.3.2): acknowledge, then drop the lifecycle state so
+        // no further tool call proceeds; the host tears the transport down and any
+        // in-flight operation observes the stop through IMcpProgress/IMcpTransport.
         initialized_ = false;
+        initializeSucceeded_ = false;
         transport.Send(MakeResultFrame(request.id, JsonValue::Object()));
+        return;
+    }
+
+    if (method == "tools/list" || method == "tools/call")
+    {
+        if (!initializeSucceeded_)
+        {
+            transport.Send(MakeErrorFrame(request.id, kMcpNotInitialized,
+                                          "server not initialized: send a supported \"initialize\" first"));
+            return;
+        }
+        if (method == "tools/list")
+            transport.Send(MakeResultFrame(request.id, BuildToolsListResult()));
+        else
+            HandleToolsCall(request, transport);
         return;
     }
 
@@ -81,14 +118,40 @@ void McpSession::Dispatch(const std::string& requestFrame, IMcpTransport& transp
 
 void McpSession::HandleInitialize(const JsonRpcRequest& request, IMcpTransport& transport)
 {
-    // Echo the client's requested protocol version when it sent one; otherwise
-    // advertise our default. TODO(T1.2): validate against the supported set and
-    // return a mismatch without proceeding.
+    // Negotiate the protocol version (C.3.2). A client that names a supported
+    // version has it echoed and the handshake proceeds; one that names an
+    // unsupported version gets our preferred version back and the handshake does
+    // NOT proceed (initializeSucceeded_ stays false, so tool methods remain
+    // refused until a supported re-initialize); an absent version falls back to
+    // the preferred revision and proceeds.
+    std::string requested;
+    bool hasRequested = false;
     if (request.params.IsObject())
     {
-        const JsonValue* requested = request.params.Find("protocolVersion");
-        if (requested != nullptr && requested->IsString() && !requested->AsString().empty())
-            negotiatedVersion_ = requested->AsString();
+        const JsonValue* value = request.params.Find("protocolVersion");
+        if (value != nullptr && value->IsString() && !value->AsString().empty())
+        {
+            requested = value->AsString();
+            hasRequested = true;
+        }
+    }
+
+    if (!hasRequested)
+    {
+        negotiatedVersion_ = kPreferredProtocolVersion;
+        initializeSucceeded_ = true;
+    }
+    else if (IsSupportedProtocolVersion(requested))
+    {
+        negotiatedVersion_ = requested;
+        initializeSucceeded_ = true;
+    }
+    else
+    {
+        // Mismatch: report the version we support but leave the handshake
+        // incomplete so the session "does not proceed" (C.3.2).
+        negotiatedVersion_ = kPreferredProtocolVersion;
+        initializeSucceeded_ = false;
     }
 
     JsonValue serverInfo = JsonValue::Object();

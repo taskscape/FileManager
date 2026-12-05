@@ -22,6 +22,14 @@
 // members/items, total value count, number-lexeme length) asserting the stable
 // -32700 / -32600 mapping (mcp-spec.md C.3.5) and that the bounded parser
 // rejects hostile input without crashing, hanging, or over-allocating.
+//
+// T1.2 adds RunLifecycleTable(): per-scenario FRESH sessions that exercise the
+// MCP lifecycle (mcp-spec.md C.3.2) — strict pre-initialize gating of tool
+// methods (-32002 before a successful initialize, success after), protocol-
+// version negotiation (supported request echoed and proceeds; unsupported
+// returns the server's preferred version and does NOT proceed; omitted falls
+// back to the preferred revision), ping answered before initialize, and
+// shutdown dropping the lifecycle state so tool methods are refused again.
 
 #include <cstdio>
 #include <string>
@@ -325,6 +333,127 @@ void RunFramingTable()
     }
 }
 
+// Returns the integer `error.code` of a reply frame, or 0 if the frame carries
+// no error object (a success result). Keeps the lifecycle assertions terse.
+int ReplyErrorCode(const std::string& frame, const char* what)
+{
+    mcp::JsonValue reply = ParseFrame(frame, what);
+    const mcp::JsonValue* error = Member(reply, "error");
+    const mcp::JsonValue* code = error != nullptr ? Member(*error, "code") : nullptr;
+    return code != nullptr ? static_cast<int>(code->AsInt()) : 0;
+}
+
+// Table-driven MCP lifecycle checks (mcp-spec.md C.3.2, T1.2). Every scenario
+// runs against a FRESH session so pre-initialize gating and version negotiation
+// start from a clean lifecycle state; the shared doubles are only reached once a
+// handshake has (or has not) completed, so their state does not matter here.
+void RunLifecycleTable(const mcp::McpEngineContext& context)
+{
+    std::printf("\nMCP lifecycle table (T1.2)\n");
+
+    // tools/list before a successful initialize is refused (strict gating).
+    {
+        mcp::McpSession s(context);
+        TransportDouble t;
+        s.Dispatch(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})", t);
+        Check(ReplyErrorCode(t.frames.back(), "tools/list before initialize") == mcp::kMcpNotInitialized,
+              "tools/list before initialize is refused with -32002");
+    }
+
+    // tools/call before initialize is refused and does not mark the session up.
+    {
+        mcp::McpSession s(context);
+        TransportDouble t;
+        s.Dispatch(
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fs_list","arguments":{"path":"C:\\x"}}})",
+            t);
+        Check(ReplyErrorCode(t.frames.back(), "tools/call before initialize") == mcp::kMcpNotInitialized,
+              "tools/call before initialize is refused with -32002");
+        Check(!s.InitializeSucceeded(), "a pre-initialize tool call leaves the session uninitialized");
+    }
+
+    // ping is always answered, even before initialize.
+    {
+        mcp::McpSession s(context);
+        TransportDouble t;
+        s.Dispatch(R"({"jsonrpc":"2.0","id":1,"method":"ping"})", t);
+        mcp::JsonValue reply = ParseFrame(t.frames.back(), "ping before initialize");
+        Check(Member(reply, "result") != nullptr && Member(reply, "error") == nullptr,
+              "ping is answered before initialize");
+    }
+
+    // A supported requested version is echoed and the handshake proceeds.
+    {
+        mcp::McpSession s(context);
+        TransportDouble t;
+        s.Dispatch(
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}})", t);
+        mcp::JsonValue reply = ParseFrame(t.frames.back(), "initialize with a supported older version");
+        const mcp::JsonValue* result = Member(reply, "result");
+        const mcp::JsonValue* pv = result != nullptr ? Member(*result, "protocolVersion") : nullptr;
+        Check(pv != nullptr && pv->AsString() == "2024-11-05", "a supported requested version is echoed back");
+        Check(s.InitializeSucceeded() && s.NegotiatedProtocolVersion() == "2024-11-05",
+              "a supported initialize completes the handshake at the requested version");
+        TransportDouble t2;
+        s.Dispatch(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})", t2);
+        mcp::JsonValue reply2 = ParseFrame(t2.frames.back(), "tools/list after a supported initialize");
+        const mcp::JsonValue* r2 = Member(reply2, "result");
+        const mcp::JsonValue* tools = r2 != nullptr ? Member(*r2, "tools") : nullptr;
+        Check(tools != nullptr && tools->IsArray(), "tool methods flow once the handshake succeeds");
+    }
+
+    // An omitted version negotiates the server's preferred revision.
+    {
+        mcp::McpSession s(context);
+        TransportDouble t;
+        s.Dispatch(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})", t);
+        mcp::JsonValue reply = ParseFrame(t.frames.back(), "initialize with no version");
+        const mcp::JsonValue* result = Member(reply, "result");
+        const mcp::JsonValue* pv = result != nullptr ? Member(*result, "protocolVersion") : nullptr;
+        Check(pv != nullptr && pv->AsString() == mcp::kPreferredProtocolVersion,
+              "an omitted version negotiates the preferred revision");
+        Check(s.InitializeSucceeded(), "initialize with no version completes the handshake");
+    }
+
+    // An unsupported version returns the preferred version and does NOT proceed.
+    {
+        mcp::McpSession s(context);
+        TransportDouble t;
+        s.Dispatch(
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})", t);
+        mcp::JsonValue reply = ParseFrame(t.frames.back(), "initialize with an unsupported version");
+        Check(Member(reply, "error") == nullptr, "a version mismatch is reported as a result, not an error");
+        const mcp::JsonValue* result = Member(reply, "result");
+        const mcp::JsonValue* pv = result != nullptr ? Member(*result, "protocolVersion") : nullptr;
+        Check(pv != nullptr && pv->AsString() == mcp::kPreferredProtocolVersion,
+              "a version mismatch returns the server's supported version");
+        Check(!s.InitializeSucceeded(), "a version mismatch does not complete the handshake");
+        TransportDouble t2;
+        s.Dispatch(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})", t2);
+        Check(ReplyErrorCode(t2.frames.back(), "tools/list after a version mismatch") ==
+                  mcp::kMcpNotInitialized,
+              "a mismatched session does not proceed: tool methods stay refused");
+    }
+
+    // shutdown drops the lifecycle state, re-gating tool methods (C.3.2).
+    {
+        mcp::McpSession s(context);
+        TransportDouble t;
+        s.Dispatch(
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", t);
+        s.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", t);
+        Check(s.InitializeSucceeded() && s.IsInitialized(), "the handshake completes before shutdown");
+        s.Dispatch(R"({"jsonrpc":"2.0","id":2,"method":"shutdown"})", t);
+        mcp::JsonValue reply = ParseFrame(t.frames.back(), "shutdown");
+        Check(Member(reply, "result") != nullptr, "shutdown is acknowledged with a result");
+        Check(!s.InitializeSucceeded() && !s.IsInitialized(), "shutdown drops the lifecycle state");
+        TransportDouble t2;
+        s.Dispatch(R"({"jsonrpc":"2.0","id":3,"method":"tools/list"})", t2);
+        Check(ReplyErrorCode(t2.frames.back(), "tools/list after shutdown") == mcp::kMcpNotInitialized,
+              "tool methods are refused again after shutdown");
+    }
+}
+
 } // namespace
 
 int main()
@@ -571,6 +700,10 @@ int main()
 
     // Table-driven JSON-RPC framing and bounded-parse coverage (T1.1).
     RunFramingTable();
+
+    // Table-driven MCP lifecycle coverage (T1.2): gating, version negotiation,
+    // ping-before-init, and shutdown re-gating, each on a fresh session.
+    RunLifecycleTable(context);
 
     std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "PASS" : "FAILED", g_failures,
                 g_failures == 1 ? "" : "s");

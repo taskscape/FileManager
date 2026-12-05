@@ -148,7 +148,8 @@ constexpr int kJsonRpcInvalidRequest = -32600;
 constexpr int kJsonRpcMethodNotFound = -32601;
 constexpr int kJsonRpcInvalidParams = -32602;
 constexpr int kJsonRpcInternalError = -32603;
-constexpr int kMcpAuthError = -32001; // missing/invalid token (C.3.5)
+constexpr int kMcpAuthError = -32001;      // missing/invalid token (C.3.5)
+constexpr int kMcpNotInitialized = -32002; // request before a successful initialize (C.3.2 lifecycle)
 
 // A decoded inbound JSON-RPC request. A request with no `id` is a notification
 // and MUST NOT be answered (JSON-RPC 2.0, MCP `initialized`).

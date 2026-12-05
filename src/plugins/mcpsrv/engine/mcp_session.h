@@ -15,10 +15,14 @@
 // version, whether `initialized` has arrived); the operation backends live
 // behind the McpEngineContext seams.
 //
-// T0.2 scope: enough of the lifecycle to drive initialize -> initialized ->
-// tools/list -> tools/call end to end. TODO(T1.2): full protocol-version
-// negotiation and mismatch handling, strict pre-initialize gating, and
-// capabilities beyond `tools`.
+// Lifecycle (mcp-spec.md C.3.2, T1.2): `initialize` negotiates the protocol
+// version against the server's supported set — a supported request is honored,
+// an unsupported one returns the server's preferred version and does NOT proceed
+// (the handshake is left incomplete, so tool methods stay refused until a
+// supported re-initialize). `initialized` completes the handshake; `ping` is always
+// answered; `shutdown` drops the lifecycle state. Tool methods are gated behind
+// a successful initialize. The v1 capability set is `tools` only (listChanged
+// false); other capabilities are intentionally not advertised yet.
 //
 // Engine invariant (mcp-spec.md T0.2): standard library only (no precomp.h,
 // spl_*.h, dbg.h, WinLib) and no dependence on `char` signedness.
@@ -39,9 +43,10 @@ namespace mcp
 constexpr const char* kServerName = "FileManager MCP Server";
 constexpr const char* kServerVersion = "1.0.0";
 
-// The MCP protocol revision the server implements. TODO(T1.2): maintain the
-// full supported set and negotiate against the client's requested version.
-constexpr const char* kDefaultProtocolVersion = "2025-06-18";
+// The server's preferred MCP protocol revision: the newest it supports, echoed
+// when a client sends no version and returned to a client that requested an
+// unsupported one. The full supported set lives in mcp_session.cpp.
+constexpr const char* kPreferredProtocolVersion = "2025-11-05";
 
 class McpSession : public IMcpDispatcher
 {
@@ -54,6 +59,9 @@ public:
 
     // Lifecycle observers (diagnostics / tests).
     bool IsInitialized() const { return initialized_; }
+    // True once `initialize` has agreed a supported protocol version; tool
+    // methods are refused until then (C.3.2 strict gating).
+    bool InitializeSucceeded() const { return initializeSucceeded_; }
     const std::string& NegotiatedProtocolVersion() const { return negotiatedVersion_; }
 
 private:
@@ -62,7 +70,10 @@ private:
 
     McpEngineContext context_;
     bool initialized_ = false;
-    std::string negotiatedVersion_ = kDefaultProtocolVersion;
+    // Set only when initialize agrees a supported version; a version mismatch
+    // leaves it false so the session "does not proceed" (C.3.2).
+    bool initializeSucceeded_ = false;
+    std::string negotiatedVersion_ = kPreferredProtocolVersion;
 };
 
 } // namespace mcp
