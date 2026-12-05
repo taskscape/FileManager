@@ -16,6 +16,9 @@
     <Filter Include="server">
       <UniqueIdentifier>{c4d7e018-6f2a-4d93-b5e1-7a9c3f0b2d46}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine">
+      <UniqueIdentifier>{e5f8a129-7b3c-4ea4-96f2-8b0d4c1e3a57}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\mcpsrv.cpp">
@@ -29,6 +32,18 @@
     </ClCompile>
     <ClCompile Include="..\server\security.cpp">
       <Filter>server</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\jsonrpc.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\mcp_session.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\tools.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\engine\path_kind.cpp">
+      <Filter>engine</Filter>
     </ClCompile>
     <ClCompile Include="..\precomp.cpp">
       <Filter>cpp</Filter>
@@ -52,6 +67,24 @@
     </ClInclude>
     <ClInclude Include="..\server\security.h">
       <Filter>server</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_engine.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_model.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\jsonrpc.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_session.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\tools.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\engine\path_kind.h">
+      <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="..\precomp.h">
       <Filter>h</Filter>

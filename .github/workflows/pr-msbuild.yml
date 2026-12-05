@@ -144,6 +144,12 @@ jobs:
         # Same invocation as scripts/runtests.ps1: shared specifications are untrusted input.
         run: .\tools\test-handoff-spec-parser.ps1 -Architecture x64
 
+      - name: Exercise MCP protocol engine boundary
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: the engine links with only
+        # /I engine /I src against in-memory doubles (mcp-spec.md T0.2).
+        run: .\tools\test-mcp-engine.ps1 -Architecture x64
+
       - name: Register MSVC problem matcher
         # This reviewed commit replaces the mutable master branch in PR builds.
         uses: ammaraskar/msvc-problem-matcher@541aa4360062d76d9620af6b8bd35cfa0c5ef19f

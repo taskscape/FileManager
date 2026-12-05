@@ -5,9 +5,13 @@
   <PropertyGroup Label="UserMacros"></PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <!-- '..' is the plug-in root, so files in subfolders (server\, later engine\)
-           resolve "precomp.h" and "server\*.h" the same way as top-level files. -->
-      <AdditionalIncludeDirectories>..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <!-- '..' is the plug-in root, so files in subfolders (server\, engine\)
+           resolve "precomp.h" and "server\*.h" the same way as top-level files.
+           '..\engine' lets host-facing files include the engine umbrella and its
+           headers by bare name, matching the console test's "/I <engine>"
+           invocation (mcp-spec.md T0.2) so the include spelling is identical in
+           both builds. -->
+      <AdditionalIncludeDirectories>..;..\engine;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WINVER=0x0601;_WIN32_WINNT=0x0601;_WIN32_IE=0x0800;_CRT_SECURE_NO_WARNINGS;_SCL_SECURE_NO_WARNINGS;_CRT_SECURE_CPP_OVERLOAD_STANDARD_NAMES;_CRT_SECURE_CPP_OVERLOAD_STANDARD_NAMES_COUNT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ResourceCompile>

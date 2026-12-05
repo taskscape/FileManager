@@ -1,0 +1,402 @@
+// SPDX-FileCopyrightText: 2026 Taskscape Ltd
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// MCP protocol/engine boundary probe (mcp-spec.md T0.2 acceptance).
+//
+// Compiled by tools/test-mcp-engine.ps1 straight from the plug-in's
+// host-independent engine sources with ONLY `/I src/plugins/mcpsrv/engine /I
+// src` on the include path and no plug-in, host, or SDK libraries. It drives a
+// full MCP exchange — initialize -> initialized -> tools/list -> tools/call —
+// against in-memory doubles for the host seams (IFileOps, IFtpOps, IMcpAudit,
+// IMcpTransport), proving the dispatcher is testable with no live sockets,
+// host, or FTP plug-in. It also checks the privacy invariant that no saved-host
+// password ever crosses the boundary (D-05) and the stable error codes for a
+// batch, a parse error, an unknown tool, and a schema-invalid call (C.3.5).
+//
+// The probe deliberately compiles the real engine translation units, so a
+// regression in framing, dispatch, or the seam contracts fails the build or the
+// assertions rather than going unnoticed.
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "jsonrpc.h"
+#include "mcp_engine.h"
+#include "mcp_session.h"
+#include "tools.h"
+
+namespace
+{
+
+int g_failures = 0;
+
+void Check(bool condition, const char* what)
+{
+    if (condition)
+    {
+        std::printf("  ok   %s\n", what);
+    }
+    else
+    {
+        std::printf("  FAIL %s\n", what);
+        ++g_failures;
+    }
+}
+
+// --- In-memory doubles for the host seams ------------------------------------
+
+// Captures every frame the engine emits so the probe can inspect the reply.
+class TransportDouble : public mcp::IMcpTransport
+{
+public:
+    void Send(const std::string& jsonFrame) override { frames.push_back(jsonFrame); }
+    bool StopRequested() override { return false; }
+
+    std::vector<std::string> frames;
+};
+
+// Records a secret-free entry per tool call (the audit seam never sees a secret).
+class AuditDouble : public mcp::IMcpAudit
+{
+public:
+    void Record(const mcp::AuditEntry& entry) override { records.push_back(entry); }
+    std::vector<mcp::AuditEntry> records;
+};
+
+// A canned disk/UNC backend. List/Stat/MakeDir return fixed data and record the
+// arguments the engine passed, so the probe confirms the dispatcher actually
+// reached the seam. The progress-bearing operations are unused in T0.2.
+class FileOpsDouble : public mcp::IFileOps
+{
+public:
+    mcp::ListResult List(const mcp::PathSpec& path) override
+    {
+        ++listCalls;
+        lastListPath = path.raw;
+        mcp::ListResult r;
+        r.ok = true;
+        mcp::FileEntry a;
+        a.name = "alpha.txt";
+        a.kind = mcp::PathKind::Disk;
+        a.size = 11;
+        a.mtime = "2026-12-05T00:00:00Z";
+        a.attrs = 0x20;
+        mcp::FileEntry b;
+        b.name = "sub";
+        b.kind = mcp::PathKind::Disk;
+        b.size = 0;
+        b.mtime = "2026-12-05T00:00:00Z";
+        b.attrs = 0x10;
+        r.entries.push_back(a);
+        r.entries.push_back(b);
+        return r;
+    }
+    mcp::StatResult Stat(const mcp::PathSpec&) override
+    {
+        mcp::StatResult r;
+        r.ok = true;
+        r.exists = true;
+        r.kind = mcp::PathKind::Disk;
+        r.size = 11;
+        r.mtime = "2026-12-05T00:00:00Z";
+        r.attrs = 0x20;
+        return r;
+    }
+    mcp::OpResult Copy(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
+                       mcp::IMcpProgress&) override
+    {
+        return mcp::OpResult{};
+    }
+    mcp::OpResult Move(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
+                       mcp::IMcpProgress&) override
+    {
+        return mcp::OpResult{};
+    }
+    mcp::OpResult Delete(const mcp::PathSpec&, const mcp::OpFlags&, mcp::IMcpProgress&) override
+    {
+        return mcp::OpResult{};
+    }
+    mcp::OpResult MakeDir(const mcp::PathSpec&) override
+    {
+        mcp::OpResult r;
+        r.ok = true;
+        r.flag = true;
+        return r;
+    }
+
+    int listCalls = 0;
+    std::string lastListPath;
+};
+
+// A canned FTP backend. ListBookmarks returns two saved hosts whose struct has
+// no password member by construction (D-05); the other methods are unused here.
+class FtpOpsDouble : public mcp::IFtpOps
+{
+public:
+    mcp::BookmarkList ListBookmarks() override
+    {
+        mcp::BookmarkList r;
+        r.ok = true;
+        mcp::BookmarkInfo prod;
+        prod.handle = 1;
+        prod.name = "Production";
+        prod.host = "ftp.example.com";
+        prod.port = 21;
+        prod.user = "deploy";
+        prod.protocol = 1;
+        prod.savePassword = true;
+        mcp::BookmarkInfo staging;
+        staging.handle = 2;
+        staging.name = "Staging";
+        staging.host = "staging.example.com";
+        staging.port = 21;
+        staging.user = "anonymous";
+        staging.protocol = 0;
+        staging.savePassword = false;
+        r.items.push_back(prod);
+        r.items.push_back(staging);
+        return r;
+    }
+    mcp::OpenResult Open(mcp::BookmarkHandle) override { return mcp::OpenResult{}; }
+    mcp::ListResult List(mcp::BookmarkHandle, const std::string&) override
+    {
+        return mcp::ListResult{};
+    }
+    mcp::OpResult Download(mcp::BookmarkHandle, const std::string&, const mcp::PathSpec&,
+                           const mcp::OpFlags&, mcp::IMcpProgress&) override
+    {
+        return mcp::OpResult{};
+    }
+    mcp::OpResult Upload(mcp::BookmarkHandle, const mcp::PathSpec&, const std::string&,
+                         const mcp::OpFlags&, mcp::IMcpProgress&) override
+    {
+        return mcp::OpResult{};
+    }
+    mcp::OpResult Delete(mcp::BookmarkHandle, const std::string&, const mcp::OpFlags&,
+                         mcp::IMcpProgress&) override
+    {
+        return mcp::OpResult{};
+    }
+    mcp::OpResult MakeDir(mcp::BookmarkHandle, const std::string&) override
+    {
+        return mcp::OpResult{};
+    }
+};
+
+// Parses a frame the engine produced; fails the probe if it will not decode.
+mcp::JsonValue ParseFrame(const std::string& frame, const char* what)
+{
+    mcp::JsonValue value;
+    std::string error;
+    if (!mcp::JsonParse(frame, value, error))
+    {
+        std::printf("  FAIL %s: reply did not parse (%s)\n", what, error.c_str());
+        ++g_failures;
+    }
+    return value;
+}
+
+const mcp::JsonValue* Member(const mcp::JsonValue& v, const char* key)
+{
+    return v.IsObject() ? v.Find(key) : nullptr;
+}
+
+bool ContainsCi(const std::string& haystack, const char* needle)
+{
+    std::string lower;
+    lower.reserve(haystack.size());
+    for (size_t i = 0; i < haystack.size(); ++i)
+    {
+        unsigned char c = static_cast<unsigned char>(haystack[i]);
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<unsigned char>(c - 'A' + 'a');
+        lower.push_back(static_cast<char>(c));
+    }
+    return lower.find(needle) != std::string::npos;
+}
+
+} // namespace
+
+int main()
+{
+    std::printf("MCP engine boundary probe (T0.2)\n");
+
+    TransportDouble transport;
+    AuditDouble audit;
+    FileOpsDouble fileOps;
+    FtpOpsDouble ftpOps;
+
+    mcp::McpEngineContext context;
+    context.fileOps = &fileOps;
+    context.ftpOps = &ftpOps;
+    context.audit = &audit;
+
+    mcp::McpSession session(context);
+
+    // 1) initialize -----------------------------------------------------------
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})",
+        transport);
+    Check(transport.frames.size() == 1, "initialize produced exactly one reply frame");
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "initialize");
+        const mcp::JsonValue* result = Member(reply, "result");
+        Check(result != nullptr && result->IsObject(), "initialize reply has a result object");
+        if (result != nullptr)
+        {
+            const mcp::JsonValue* pv = Member(*result, "protocolVersion");
+            Check(pv != nullptr && pv->IsString() && pv->AsString() == "2025-11-05",
+                  "initialize echoes the client's negotiated protocol version");
+            const mcp::JsonValue* serverInfo = Member(*result, "serverInfo");
+            const mcp::JsonValue* name = serverInfo != nullptr ? Member(*serverInfo, "name") : nullptr;
+            Check(name != nullptr && name->AsString() == "FileManager MCP Server",
+                  "initialize advertises the server name");
+            const mcp::JsonValue* caps = Member(*result, "capabilities");
+            const mcp::JsonValue* tools = caps != nullptr ? Member(*caps, "tools") : nullptr;
+            const mcp::JsonValue* listChanged = tools != nullptr ? Member(*tools, "listChanged") : nullptr;
+            Check(listChanged != nullptr && listChanged->IsBool() && !listChanged->AsBool(),
+                  "initialize advertises tools capability with listChanged:false");
+        }
+    }
+
+    // 2) initialized notification (no reply) ----------------------------------
+    size_t framesBefore = transport.frames.size();
+    session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", transport);
+    Check(transport.frames.size() == framesBefore, "initialized notification produces no reply");
+    Check(session.IsInitialized(), "session records that initialization completed");
+
+    // 3) tools/list -----------------------------------------------------------
+    session.Dispatch(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})", transport);
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "tools/list");
+        const mcp::JsonValue* result = Member(reply, "result");
+        const mcp::JsonValue* tools = result != nullptr ? Member(*result, "tools") : nullptr;
+        Check(tools != nullptr && tools->IsArray() && tools->Size() >= 9,
+              "tools/list returns the full catalogue");
+        bool sawFsList = false;
+        bool sawBookmarks = false;
+        bool everyToolHasSchema = true;
+        if (tools != nullptr && tools->IsArray())
+        {
+            for (size_t i = 0; i < tools->Size(); ++i)
+            {
+                const mcp::JsonValue& t = tools->At(i);
+                const mcp::JsonValue* n = Member(t, "name");
+                const mcp::JsonValue* schema = Member(t, "inputSchema");
+                if (schema == nullptr || !schema->IsObject())
+                    everyToolHasSchema = false;
+                if (n != nullptr && n->AsString() == "fs_list")
+                    sawFsList = true;
+                if (n != nullptr && n->AsString() == "ftp_list_bookmarks")
+                    sawBookmarks = true;
+            }
+        }
+        Check(sawFsList, "tools/list includes fs_list");
+        Check(sawBookmarks, "tools/list includes ftp_list_bookmarks");
+        Check(everyToolHasSchema, "every tool advertises a JSON input schema");
+    }
+
+    // 4) tools/call fs_list ---------------------------------------------------
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fs_list","arguments":{"path":"C:\\work"}}})",
+        transport);
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "tools/call fs_list");
+        const mcp::JsonValue* result = Member(reply, "result");
+        const mcp::JsonValue* isError = result != nullptr ? Member(*result, "isError") : nullptr;
+        Check(isError != nullptr && isError->IsBool() && !isError->AsBool(),
+              "fs_list returns a successful tool result");
+        const mcp::JsonValue* structured =
+            result != nullptr ? Member(*result, "structuredContent") : nullptr;
+        const mcp::JsonValue* entries = structured != nullptr ? Member(*structured, "entries") : nullptr;
+        Check(entries != nullptr && entries->IsArray() && entries->Size() == 2,
+              "fs_list surfaces the backend's two entries");
+        const mcp::JsonValue* content = result != nullptr ? Member(*result, "content") : nullptr;
+        Check(content != nullptr && content->IsArray() && content->Size() >= 1,
+              "fs_list result carries a text content block");
+        Check(fileOps.listCalls == 1 && fileOps.lastListPath == "C:\\work",
+              "the dispatcher reached IFileOps::List with the classified path");
+    }
+
+    // 5) tools/call ftp_list_bookmarks — and the no-password invariant --------
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ftp_list_bookmarks"}})",
+        transport);
+    {
+        const std::string& frame = transport.frames.back();
+        mcp::JsonValue reply = ParseFrame(frame, "tools/call ftp_list_bookmarks");
+        const mcp::JsonValue* result = Member(reply, "result");
+        const mcp::JsonValue* structured =
+            result != nullptr ? Member(*result, "structuredContent") : nullptr;
+        const mcp::JsonValue* bookmarks =
+            structured != nullptr ? Member(*structured, "bookmarks") : nullptr;
+        Check(bookmarks != nullptr && bookmarks->IsArray() && bookmarks->Size() == 2,
+              "ftp_list_bookmarks surfaces the saved hosts");
+        bool noPasswordKey = true;
+        if (bookmarks != nullptr && bookmarks->IsArray())
+        {
+            for (size_t i = 0; i < bookmarks->Size(); ++i)
+            {
+                if (Member(bookmarks->At(i), "password") != nullptr ||
+                    Member(bookmarks->At(i), "pass") != nullptr)
+                    noPasswordKey = false;
+            }
+        }
+        Check(noPasswordKey, "no bookmark object carries a password field");
+        // The spec-defined savePassword flag (C.4.2) legitimately contains the
+        // word "password"; the invariant is that no actual password *field*
+        // crosses the boundary, so scan for the quote-delimited key tokens,
+        // which match "password"/"passwd" but not "savePassword".
+        Check(!ContainsCi(frame, "\"password\"") && !ContainsCi(frame, "\"passwd\""),
+              "no password field token appears anywhere in the bookmark frame");
+    }
+
+    // 6) unknown tool -> -32601 ----------------------------------------------
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"no_such_tool"}})",
+        transport);
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "unknown tool");
+        const mcp::JsonValue* error = Member(reply, "error");
+        const mcp::JsonValue* code = error != nullptr ? Member(*error, "code") : nullptr;
+        Check(code != nullptr && code->AsInt() == -32601, "unknown tool maps to -32601");
+    }
+
+    // 7) schema-invalid call (missing required path) -> -32602 ----------------
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"fs_list","arguments":{}}})",
+        transport);
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "schema-invalid fs_list");
+        const mcp::JsonValue* error = Member(reply, "error");
+        const mcp::JsonValue* code = error != nullptr ? Member(*error, "code") : nullptr;
+        Check(code != nullptr && code->AsInt() == -32602, "missing argument maps to -32602");
+    }
+
+    // 8) JSON-RPC batch rejected -> -32600 ------------------------------------
+    session.Dispatch(R"([{"jsonrpc":"2.0","id":7,"method":"ping"}])", transport);
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "batch");
+        const mcp::JsonValue* error = Member(reply, "error");
+        const mcp::JsonValue* code = error != nullptr ? Member(*error, "code") : nullptr;
+        Check(code != nullptr && code->AsInt() == -32600, "a JSON-RPC batch is rejected with -32600");
+    }
+
+    // 9) malformed frame -> -32700 -------------------------------------------
+    session.Dispatch("{ this is not json", transport);
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "malformed frame");
+        const mcp::JsonValue* error = Member(reply, "error");
+        const mcp::JsonValue* code = error != nullptr ? Member(*error, "code") : nullptr;
+        Check(code != nullptr && code->AsInt() == -32700, "malformed JSON maps to -32700");
+    }
+
+    // The audit seam saw the tool calls that reached a handler (fs_list and
+    // ftp_list_bookmarks); its records carry no secret (D-05, C.6.4).
+    Check(audit.records.size() >= 2, "the audit seam recorded the tool calls");
+
+    std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "PASS" : "FAILED", g_failures,
+                g_failures == 1 ? "" : "s");
+    return g_failures == 0 ? 0 : 1;
+}
