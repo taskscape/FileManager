@@ -16,6 +16,12 @@
 // The probe deliberately compiles the real engine translation units, so a
 // regression in framing, dispatch, or the seam contracts fails the build or the
 // assertions rather than going unnoticed.
+//
+// T1.1 adds RunFramingTable(): a table-driven suite over malformed, truncated,
+// batch, and over-limit frames (nesting depth, body size, string length,
+// members/items, total value count, number-lexeme length) asserting the stable
+// -32700 / -32600 mapping (mcp-spec.md C.3.5) and that the bounded parser
+// rejects hostile input without crashing, hanging, or over-allocating.
 
 #include <cstdio>
 #include <string>
@@ -214,6 +220,109 @@ bool ContainsCi(const std::string& haystack, const char* needle)
         lower.push_back(static_cast<char>(c));
     }
     return lower.find(needle) != std::string::npos;
+}
+
+// Table-driven JSON-RPC framing and bounded-parse checks (mcp-spec.md T1.1).
+// Each case feeds a raw frame to ParseJsonRpcRequest and asserts it either
+// accepts a well-formed request or rejects it with the stable JSON-RPC code:
+// malformed/truncated -> -32700, batch/invalid-envelope/over-limit -> -32600.
+// The over-limit cases also prove the parser terminates and stays bounded: the
+// probe would hang or crash here if a limit were not enforced.
+void RunFramingTable()
+{
+    std::printf("\nJSON-RPC framing & bounded-parse table (T1.1)\n");
+
+    struct FrameCase
+    {
+        const char* name;
+        std::string input;
+        bool expectOk;
+        int expectCode;
+    };
+
+    std::vector<FrameCase> cases;
+    cases.push_back({"valid request", R"({"jsonrpc":"2.0","id":1,"method":"ping"})", true, 0});
+    cases.push_back(
+        {"valid notification (no id)", R"({"jsonrpc":"2.0","method":"notifications/initialized"})", true, 0});
+    cases.push_back({"empty frame", "", false, mcp::kJsonRpcParseError});
+    cases.push_back({"whitespace only", "   \t\r\n ", false, mcp::kJsonRpcParseError});
+    cases.push_back({"truncated string", R"({"jsonrpc":"2.0","id":1,"method":"pi)", false, mcp::kJsonRpcParseError});
+    cases.push_back({"truncated after comma", R"({"jsonrpc":"2.0",)", false, mcp::kJsonRpcParseError});
+    cases.push_back(
+        {"trailing garbage", R"({"jsonrpc":"2.0","id":1,"method":"ping"} xyz)", false, mcp::kJsonRpcParseError});
+    cases.push_back(
+        {"raw control char in string", std::string("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\tb\"}"), false,
+         mcp::kJsonRpcParseError});
+    cases.push_back({"batch array", R"([{"jsonrpc":"2.0","id":1,"method":"ping"}])", false, mcp::kJsonRpcInvalidRequest});
+    cases.push_back({"non-object scalar", "42", false, mcp::kJsonRpcInvalidRequest});
+    cases.push_back({"missing jsonrpc", R"({"id":1,"method":"ping"})", false, mcp::kJsonRpcInvalidRequest});
+    cases.push_back(
+        {"wrong jsonrpc version", R"({"jsonrpc":"1.0","id":1,"method":"ping"})", false, mcp::kJsonRpcInvalidRequest});
+    cases.push_back({"missing method", R"({"jsonrpc":"2.0","id":1})", false, mcp::kJsonRpcInvalidRequest});
+
+    // Over-limit inputs: every one must map to -32600 and be rejected without
+    // over-recursing or over-allocating.
+    {
+        std::string deep = R"({"jsonrpc":"2.0","id":1,"method":"x","params":)";
+        deep += std::string(200, '[');
+        deep += std::string(200, ']');
+        deep += "}";
+        cases.push_back({"nesting beyond MaxDepth", deep, false, mcp::kJsonRpcInvalidRequest});
+    }
+    {
+        std::string big = R"({"jsonrpc":"2.0","id":1,"method":"x","params":{"p":")";
+        big += std::string((1u << 20) + 64, 'a'); // whole frame exceeds MaxBytes
+        big += "\"}}";
+        cases.push_back({"frame beyond MaxBytes", big, false, mcp::kJsonRpcInvalidRequest});
+    }
+    {
+        std::string longStr = R"({"jsonrpc":"2.0","id":1,"method":"x","params":{"p":")";
+        longStr += std::string((1u << 16) + 16, 'a'); // string exceeds MaxString, frame under MaxBytes
+        longStr += "\"}}";
+        cases.push_back({"string beyond MaxString", longStr, false, mcp::kJsonRpcInvalidRequest});
+    }
+    {
+        std::string manyMembers = R"({"jsonrpc":"2.0","id":1,"method":"x","params":{)";
+        for (int i = 0; i < 300; ++i)
+        {
+            char member[32];
+            std::snprintf(member, sizeof(member), "%s\"k%d\":0", i ? "," : "", i);
+            manyMembers += member;
+        }
+        manyMembers += "}}";
+        cases.push_back({"object beyond MaxMembers", manyMembers, false, mcp::kJsonRpcInvalidRequest});
+    }
+    {
+        std::string manyItems = R"({"jsonrpc":"2.0","id":1,"method":"x","params":[)";
+        manyItems.reserve((1u << 16) * 2 + 64);
+        for (unsigned i = 0; i < (1u << 16) + 8; ++i)
+        {
+            if (i)
+                manyItems += ",";
+            manyItems += "0";
+        }
+        manyItems += "]}";
+        cases.push_back({"array/value count beyond limit", manyItems, false, mcp::kJsonRpcInvalidRequest});
+    }
+    {
+        std::string bigNum = R"({"jsonrpc":"2.0","id":1,"method":"x","params":)";
+        bigNum += std::string(64, '9'); // lexeme exceeds MaxNumber
+        bigNum += "}";
+        cases.push_back({"number lexeme beyond MaxNumber", bigNum, false, mcp::kJsonRpcInvalidRequest});
+    }
+
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        const FrameCase& c = cases[i];
+        mcp::JsonRpcRequest request;
+        int code = 0;
+        std::string message;
+        bool ok = mcp::ParseJsonRpcRequest(c.input, request, code, message);
+        if (c.expectOk)
+            Check(ok, c.name);
+        else
+            Check(!ok && code == c.expectCode, c.name);
+    }
 }
 
 } // namespace
@@ -441,9 +550,27 @@ int main()
         Check(code != nullptr && code->AsInt() == -32700, "malformed JSON maps to -32700");
     }
 
+    // 10) bounded parse: an over-limit frame surfaces -32600 through the session,
+    // proving the T1.1 limit mapping flows all the way to the reply frame (C.3.5).
+    {
+        std::string tooDeep = R"({"jsonrpc":"2.0","id":8,"method":"x","params":)";
+        tooDeep += std::string(200, '[');
+        tooDeep += std::string(200, ']');
+        tooDeep += "}";
+        session.Dispatch(tooDeep, transport);
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "over-limit frame");
+        const mcp::JsonValue* error = Member(reply, "error");
+        const mcp::JsonValue* code = error != nullptr ? Member(*error, "code") : nullptr;
+        Check(code != nullptr && code->AsInt() == -32600,
+              "an over-limit frame maps to -32600 through the session");
+    }
+
     // The audit seam saw the tool calls that reached a handler (fs_list and
     // ftp_list_bookmarks); its records carry no secret (D-05, C.6.4).
     Check(audit.records.size() >= 2, "the audit seam recorded the tool calls");
+
+    // Table-driven JSON-RPC framing and bounded-parse coverage (T1.1).
+    RunFramingTable();
 
     std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "PASS" : "FAILED", g_failures,
                 g_failures == 1 ? "" : "s");

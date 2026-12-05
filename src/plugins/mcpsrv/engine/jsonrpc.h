@@ -7,18 +7,24 @@
 //
 // This is a part of the File Manager SDK library.
 //
-// Minimal, host-independent JSON value model and JSON-RPC 2.0 framing for the
-// MCP protocol engine (mcp-spec.md C.3.1). T0.2 ships only the surface the
-// acceptance exchange exercises: a bounded recursive-descent parser (depth and
-// nesting limited so malformed input cannot over-recurse), a deterministic
-// insertion-ordered serializer, and helpers that build JSON-RPC result and
-// error frames and classify an inbound request (single object, batch, or
-// garbage) into a stable JSON-RPC error code.
+// Host-independent JSON value model and JSON-RPC 2.0 framing for the MCP
+// protocol engine (mcp-spec.md C.3.1): a bounded recursive-descent parser, a
+// deterministic insertion-ordered serializer, and helpers that build JSON-RPC
+// result and error frames and classify an inbound request (single object,
+// batch, or garbage) into a stable JSON-RPC error code.
 //
-// TODO(T1.1): replace this parser with the repository's bounded JSON reader and
-// the full framing/limits (max body size, max string length, partial-frame
-// handling) and the exhaustive error-code mapping; T0.2 intentionally keeps the
-// smallest correct core.
+// T1.1: parsing is bounded by an explicit JsonLimits budget (body size, nesting
+// depth, string length, members/items per container, number-lexeme length, and
+// total value count) so malformed, truncated, deeply nested, or oversized input
+// is rejected before it can over-recurse or over-allocate (mcp-spec.md C.3.1,
+// C.6.5). Over-limit input maps to -32600 and malformed JSON to -32700 (C.3.5).
+// We apply the bounded-reader discipline of the repository's handoff engine
+// reader (handoff/engine/json.h: JsonLimits/JsonError) directly here instead of
+// linking it: that reader is UTF-16/std::wstring-based while this engine's value
+// model is UTF-8/std::string, and the engine conformance test
+// (tools/test-mcp-engine.ps1) compiles only this plug-in's own engine
+// translation units. Keeping the bounded reader in-engine preserves both
+// invariants. The concrete limit values live in jsonrpc.cpp (McpFrameJsonLimits).
 //
 // Engine invariant (mcp-spec.md T0.2): standard library only (no precomp.h,
 // spl_*.h, dbg.h, WinLib) and no dependence on `char` signedness — every byte
@@ -104,9 +110,36 @@ private:
     std::vector<std::pair<std::string, JsonValue>> obj_;
 };
 
-// Parses one JSON document. Returns false and sets `error` on malformed input
-// or when nesting exceeds the fixed depth bound; never recurses without that
-// bound, so hostile input cannot exhaust the stack.
+// Resource budget for one inbound frame. Every size/depth/count is capped so a
+// hostile or buggy client cannot make the parser over-recurse or over-allocate
+// (mcp-spec.md C.3.1, C.6.5). Modeled on the handoff engine reader's JsonLimits
+// (handoff/engine/json.h); sizes here count UTF-8 bytes rather than UTF-16 units
+// because this engine's string model is UTF-8.
+struct JsonLimits
+{
+    size_t MaxBytes;   // whole frame, rejected before parsing begins
+    int MaxDepth;      // array/object nesting
+    size_t MaxString;  // decoded string value, UTF-8 bytes
+    size_t MaxMembers; // members per object
+    size_t MaxItems;   // elements per array
+    size_t MaxNumber;  // number lexeme length
+    size_t MaxValues;  // total JSON values per document (bounds memory independently of nesting)
+};
+
+// The limits applied to an inbound MCP request frame on the loopback transport.
+JsonLimits McpFrameJsonLimits();
+
+// Parses one JSON document under `limits`. Returns false on malformed input or a
+// limit breach; `error` carries a human-readable reason and `rpcErrorCode` the
+// stable JSON-RPC code to surface — kJsonRpcParseError (-32700) for malformed or
+// truncated JSON, kJsonRpcInvalidRequest (-32600) for a limit breach (C.3.5). On
+// success `rpcErrorCode` is 0. The depth bound is checked before each descent,
+// so hostile nesting cannot exhaust the stack.
+bool JsonParse(const std::string& text, const JsonLimits& limits, JsonValue& out,
+               int& rpcErrorCode, std::string& error);
+
+// Convenience overload that parses under McpFrameJsonLimits() and discards the
+// JSON-RPC code (used to decode frames the engine itself produced).
 bool JsonParse(const std::string& text, JsonValue& out, std::string& error);
 
 // Stable JSON-RPC / MCP error codes (mcp-spec.md C.3.5).
