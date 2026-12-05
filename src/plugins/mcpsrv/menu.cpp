@@ -44,10 +44,17 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
             break;
         }
         char err[256];
-        // Confine disk operations to the configured allowlist (empty => fail-closed,
-        // mcp-spec.md C.6.3/C.7). The listener parses the roots at Start.
-        if (MCPServer.Start(Config.PortMode, Config.Port, Config.Roots.c_str(),
-                            Config.ReadBeyondRoots != 0, err, sizeof(err)))
+        // Snapshot the persisted configuration for this run. Disk operations are
+        // confined to the allowlist (empty => fail-closed, C.6.3/C.7); every tool
+        // call is written to the rotating audit log (C.6.4).
+        CMcpServerStartParams startParams;
+        startParams.PortMode = Config.PortMode;
+        startParams.Port = Config.Port;
+        startParams.Roots = Config.Roots;
+        startParams.ReadBeyondRoots = Config.ReadBeyondRoots != 0;
+        startParams.AuditPath = Config.AuditPath;
+        startParams.AuditMaxKB = Config.AuditMaxKB;
+        if (MCPServer.Start(startParams, err, sizeof(err)))
         {
             char endpoint[64];
             MCPServer.GetEndpoint(endpoint, sizeof(endpoint));

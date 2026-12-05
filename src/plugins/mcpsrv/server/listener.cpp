@@ -18,6 +18,7 @@
 #include "precomp.h"
 
 #include <string>
+#include <vector>
 
 #include "server/listener.h"
 
@@ -27,12 +28,65 @@
 // listener.h before any windows.h (precomp sets WIN32_LEAN_AND_MEAN).
 #include "server/socket_channel.h" // mcp::CSocketByteChannel (+ mcp::CMcpHttpServer via http_server.h)
 #include "server/fileops_win.h"    // CFileOpsWin
+#include "server/audit.h"          // CMcpAuditLog
 #include "bridge/ftpops_bridge.h"  // CFtpOpsBridge
 #include "engine/path_kind.h"      // mcp::ParseRootAllowlist, mcp::RootAllowlist
 
 // ws2_32.lib (sockets) and bcrypt.lib (CNG, via security.cpp) are also added to
 // the project link inputs; the pragma keeps the dependency visible at the use site.
+// shell32.lib is for SHGetKnownFolderPath (the default audit-path resolver below).
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "shell32.lib")
+
+namespace
+{
+
+// Resolves the audit-log path for a run. A configured path (UTF-8, from C.7
+// AuditPath) is converted to wide as-is; an empty one falls back to a writable
+// default under %LOCALAPPDATA%\FileManager (mcp-spec.md C.7 "profile path"), then
+// to the temp directory. SHGetKnownFolderPath allocates its buffer, so a long
+// profile path is handled and no fixed MAX_PATH array is introduced.
+std::wstring ResolveAuditPath(const std::string& configured)
+{
+    if (!configured.empty())
+    {
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, configured.c_str(), -1, NULL, 0);
+        if (wlen > 1)
+        {
+            std::wstring w(static_cast<size_t>(wlen - 1), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, configured.c_str(), -1, &w[0], wlen);
+            return w;
+        }
+        // fall through to the default on a conversion failure
+    }
+
+    PWSTR known = NULL;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, NULL, &known)) && known != NULL)
+    {
+        std::wstring dir = std::wstring(known) + L"\\FileManager";
+        CoTaskMemFree(known);
+        CreateDirectoryW(dir.c_str(), NULL); // ignore ERROR_ALREADY_EXISTS
+        return dir + L"\\mcp-audit.log";
+    }
+    if (known != NULL)
+        CoTaskMemFree(known);
+
+    std::vector<wchar_t> temp(MAX_PATH + 1); // heap buffer: no fixed MAX_PATH array
+    DWORD n = GetTempPathW(static_cast<DWORD>(temp.size()), temp.data());
+    if (n > 0 && n <= MAX_PATH)
+        return std::wstring(temp.data(), n) + L"mcp-audit.log";
+    return L"mcp-audit.log"; // last resort: the process's current directory
+}
+
+// A short, non-secret prefix of the session token for the audit log: enough to
+// correlate a run's entries, never enough to authenticate (mcp-spec.md C.6.2).
+std::string TokenPrefix(const char* token)
+{
+    std::string t = (token != NULL) ? std::string(token) : std::string();
+    return t.substr(0, 8);
+}
+
+} // namespace
 
 // The single listener instance; menu commands (menu.cpp) and Release (mcpsrv.cpp)
 // drive it. Constructed at load, destroyed at unload (idempotent Stop guards both).
@@ -129,10 +183,9 @@ void CMcpServer::CloseListenSocket()
     BoundPort = 0;
 }
 
-BOOL CMcpServer::Start(int portMode, int port, const char* roots, bool readBeyondRoots,
-                       char* errBuf, int errBufSize)
+BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int errBufSize)
 {
-    CALL_STACK_MESSAGE3("CMcpServer::Start(%d, %d, ,)", portMode, port);
+    CALL_STACK_MESSAGE3("CMcpServer::Start(%d, %d, ,)", params.PortMode, params.Port);
     if (errBuf != NULL && errBufSize > 0)
         errBuf[0] = 0;
 
@@ -173,7 +226,7 @@ BOOL CMcpServer::Start(int portMode, int port, const char* roots, bool readBeyon
         WsaStarted = TRUE;
     }
 
-    if (!OpenListenSocket(portMode, port, errBuf, errBufSize))
+    if (!OpenListenSocket(params.PortMode, params.Port, errBuf, errBufSize))
     {
         WSACleanup();
         WsaStarted = FALSE;
@@ -187,19 +240,23 @@ BOOL CMcpServer::Start(int portMode, int port, const char* roots, bool readBeyon
 
     // Build the MCP endpoint this run will serve BEFORE launching the worker, so
     // the accept loop only ever touches a fully-constructed endpoint. The policy
-    // is parsed from the configured roots (empty => fail-closed); the backends and
-    // policy are owned here and outlive the endpoint that points at them. The audit
-    // sink is not wired yet (TODO(T4.4)); the engine treats a null audit as "no
-    // sink" rather than failing, so tool calls still run and simply go unrecorded.
+    // is parsed from the configured roots (empty => fail-closed); the backends,
+    // policy, and audit sink are owned here and outlive the endpoint that points at
+    // them. The audit log records only the token PREFIX, never the token itself
+    // (C.6.2/C.6.4); the engine redacts any URL userinfo before it reaches Record.
     Policy = std::make_unique<mcp::RootAllowlist>(
-        mcp::ParseRootAllowlist(roots != NULL ? std::string(roots) : std::string(), readBeyondRoots));
+        mcp::ParseRootAllowlist(params.Roots, params.ReadBeyondRoots));
     FileOps = std::make_unique<CFileOpsWin>(*Policy);
     FtpOps = std::make_unique<CFtpOpsBridge>();
+    const unsigned long long auditMaxBytes =
+        (params.AuditMaxKB > 0) ? static_cast<unsigned long long>(params.AuditMaxKB) * 1024ull : 0ull;
+    AuditLog = std::make_unique<CMcpAuditLog>(ResolveAuditPath(params.AuditPath), auditMaxBytes,
+                                              TokenPrefix(Token));
 
     mcp::McpEngineContext endpointContext;
     endpointContext.fileOps = FileOps.get();
     endpointContext.ftpOps = FtpOps.get();
-    endpointContext.audit = nullptr; // TODO(T4.4): wire the rotating audit log
+    endpointContext.audit = AuditLog.get();
     endpointContext.policy = Policy.get();
     Endpoint = std::make_unique<mcp::CMcpHttpServer>(std::string(Token), endpointContext);
 
@@ -208,6 +265,7 @@ BOOL CMcpServer::Start(int portMode, int port, const char* roots, bool readBeyon
     if (WorkerThread == NULL)
     {
         Endpoint.reset();
+        AuditLog.reset();
         FtpOps.reset();
         FileOps.reset();
         Policy.reset();
@@ -255,9 +313,10 @@ void CMcpServer::Stop(BOOL force)
 
     EnterCriticalSection(&CS);
     // The worker has fully exited (KillThread joined it), so the accept loop no
-    // longer touches the endpoint; tear it down before the backends/policy it
-    // points at (reverse of the build order in Start).
+    // longer touches the endpoint; tear it down before the backends/policy/audit
+    // sink it points at (reverse of the build order in Start).
     Endpoint.reset();
+    AuditLog.reset();
     FtpOps.reset();
     FileOps.reset();
     Policy.reset();

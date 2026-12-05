@@ -177,6 +177,14 @@ jobs:
         # gated on both architectures by the FTP-ops bridge step below.
         run: .\tools\test-mcp-http-socket.ps1 -Architecture x64
 
+      - name: Exercise MCP audit log (T4.4)
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: the rotating append-only audit
+        # sink the endpoint records every tool call to builds SDK-free (PCH=NotUsing,
+        # both char signednesses) and is exercised against a real temp log file
+        # (mcp-spec.md C.6.4).
+        run: .\tools\test-mcp-audit.ps1 -Architecture x64
+
       - name: Exercise MCP Server FTP automation interface resolution (T0.4)
         # Runs in BOTH matrix jobs, unlike the x64-only probes above: the
         # GetFTPAutomationInterface export name is .def-mapped over an x86

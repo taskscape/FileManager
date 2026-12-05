@@ -427,8 +427,10 @@ OpFlags ReadOpFlags(const JsonValue& args)
     return flags;
 }
 
+// 'bytes' defaults to -1 ("not applicable"); the byte-bearing ops (copy/move/
+// delete) pass their processed count so the audit log can record it (C.6.4).
 void Audit(McpEngineContext& ctx, const std::string& tool, const std::string& outcome,
-           const std::string& detail)
+           const std::string& detail, long long bytes = -1)
 {
     if (ctx.audit != nullptr)
     {
@@ -439,6 +441,7 @@ void Audit(McpEngineContext& ctx, const std::string& tool, const std::string& ou
         // choke point, so no call site can record a credential even by mistake.
         // Non-URL details (handles, counts, disk paths) pass through unchanged.
         e.detail = RedactSecretsForAudit(detail);
+        e.bytes = bytes;
         ctx.audit->Record(e);
     }
 }
@@ -699,7 +702,7 @@ ToolCallOutcome DoFsDelete(const JsonValue& args, McpEngineContext& ctx, IMcpPro
     }
     JsonValue structured = JsonValue::Object();
     structured.Set("deleted", JsonValue::Bool(r.flag));
-    Audit(ctx, "fs_delete", "ok", path);
+    Audit(ctx, "fs_delete", "ok", path, static_cast<long long>(r.bytes));
     return Ok(SuccessResult("deleted", structured));
 }
 
@@ -763,7 +766,7 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
         structured.Set("bytesCopied", JsonValue::Int(static_cast<long long>(r.bytes)));
         structured.Set("verified", JsonValue::Bool(r.flag));
     }
-    Audit(ctx, tool, "ok", source + " -> " + target);
+    Audit(ctx, tool, "ok", source + " -> " + target, static_cast<long long>(r.bytes));
     return Ok(SuccessResult(isMove ? "moved" : "copied", structured));
 }
 

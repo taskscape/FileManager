@@ -153,14 +153,18 @@ struct OpenResult
 };
 
 // One audit-log record (mcp-spec.md C.6.4). It carries the tool name, the
-// outcome, and a secret-free detail string (normalized paths, bookmark
-// handle+name) — never a password, token, or decrypted secret. The IMcpAudit
-// seam receives these; T4.4 gives them a rotating append-only file.
+// outcome, a secret-free detail string (normalized paths, bookmark handle+name)
+// — never a password, token, or decrypted secret — and, for a byte-bearing
+// operation (copy/move/delete/transfer), the byte count. The IMcpAudit seam
+// receives these; T4.4 gives them a rotating append-only file.
 struct AuditEntry
 {
     std::string tool;
     std::string outcome;
     std::string detail;
+    // Bytes processed by a byte-bearing op; -1 means "not applicable" (listing,
+    // stat, mkdir, a rejection) so the sink can omit the field rather than log 0.
+    long long bytes = -1;
 };
 
 } // namespace mcp

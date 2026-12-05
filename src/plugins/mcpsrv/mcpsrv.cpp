@@ -44,28 +44,34 @@ int SalamanderVersion = 0;
 // Persisted configuration with safe defaults (ephemeral port, server off, and an
 // empty allowlist: disk operations are fail-closed until the user names a root).
 CMcpConfig Config = {
-    1, // Version (see CURRENT_CONFIG_VERSION)
-    0, // AutoStart: off by default (mcp-spec.md D-06: the server is opt-in)
-    0, // PortMode: ephemeral
-    0, // Port
-    0, // ReadBeyondRoots: off by default (reads confined to the roots too, C.6.3)
-       // Roots: empty std::string (deny-all until configured)
+    1,    // Version (see CURRENT_CONFIG_VERSION)
+    0,    // AutoStart: off by default (mcp-spec.md D-06: the server is opt-in)
+    0,    // PortMode: ephemeral
+    0,    // Port
+    0,    // ReadBeyondRoots: off by default (reads confined to the roots too, C.6.3)
+    4096, // AuditMaxKB: C.7 default rotation threshold
+          // Roots / AuditPath: empty std::string (deny-all; a default audit path is used)
 };
 
 // Config schema version; bump when the stored layout changes so LoadConfiguration can migrate.
 #define CURRENT_CONFIG_VERSION 1
 
+// Registry value names match the C.7 configuration table verbatim so the on-disk
+// layout is the documented one (AllowRoots, AuditPath, AuditMaxKB).
 static const char* CONFIG_VERSION = "Version";
 static const char* CONFIG_AUTOSTART = "Auto Start";
 static const char* CONFIG_PORTMODE = "Port Mode";
 static const char* CONFIG_PORT = "Port";
-static const char* CONFIG_READBEYOND = "Read Beyond Roots";
-static const char* CONFIG_ROOTS = "Roots";
+static const char* CONFIG_READBEYOND = "ReadBeyondRoots";
+static const char* CONFIG_ROOTS = "AllowRoots";
+static const char* CONFIG_AUDITPATH = "AuditPath";
+static const char* CONFIG_AUDITMAXKB = "AuditMaxKB";
 
-// An upper bound on the persisted allowlist text so a corrupt or hostile registry
-// value cannot make LoadConfiguration over-allocate (the allowlist is a short list
-// of disk roots, not a document).
+// Upper bounds on the persisted variable-length strings so a corrupt or hostile
+// registry value cannot make LoadConfiguration over-allocate (these are a short
+// root list and a file path, not documents).
 static const DWORD MCP_MAX_ROOTS_BYTES = 64u * 1024u;
+static const DWORD MCP_MAX_AUDITPATH_BYTES = 8u * 1024u;
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 {
@@ -186,6 +192,25 @@ CPluginInterface::Release(HWND parent, BOOL force)
     return TRUE;
 }
 
+// Loads a bounded REG_SZ value into 'out' (left unchanged when absent, oversized,
+// or unreadable). Sizing the buffer from GetSize stops a hostile registry value
+// from forcing a large allocation; the explicit terminator defends against a
+// stored value that is not NUL-terminated.
+static void LoadRegString(CSalamanderRegistryAbstract* registry, HKEY regKey, const char* name,
+                          DWORD maxBytes, std::string& out)
+{
+    DWORD size = 0;
+    if (registry->GetSize(regKey, name, REG_SZ, size) && size > 0 && size <= maxBytes)
+    {
+        std::vector<char> buf(size);
+        if (registry->GetValue(regKey, name, REG_SZ, buf.data(), size))
+        {
+            buf[size - 1] = 0;
+            out.assign(buf.data());
+        }
+    }
+}
+
 void WINAPI
 CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistryAbstract* registry)
 {
@@ -204,19 +229,15 @@ CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
         }
         if (registry->GetValue(regKey, CONFIG_READBEYOND, REG_DWORD, &v, sizeof(DWORD)))
             Config.ReadBeyondRoots = (v != 0) ? 1 : 0;
-        // The allowlist is variable-length text: size it from the stored value and
-        // cap it, so a malformed registry value cannot drive a large allocation.
-        DWORD rootsSize = 0;
-        if (registry->GetSize(regKey, CONFIG_ROOTS, REG_SZ, rootsSize) &&
-            rootsSize > 0 && rootsSize <= MCP_MAX_ROOTS_BYTES)
+        if (registry->GetValue(regKey, CONFIG_AUDITMAXKB, REG_DWORD, &v, sizeof(DWORD)))
         {
-            std::vector<char> buf(rootsSize);
-            if (registry->GetValue(regKey, CONFIG_ROOTS, REG_SZ, buf.data(), rootsSize))
-            {
-                buf[rootsSize - 1] = 0; // defend against a non-terminated stored value
-                Config.Roots.assign(buf.data());
-            }
+            // Clamp to a sane ceiling (1 GiB in KiB); 0 keeps the "no rotation" option.
+            Config.AuditMaxKB = (v <= 1024u * 1024u) ? (int)v : 4096;
         }
+        // The allowlist and audit path are variable-length text; size each from its
+        // stored value and cap it so a malformed registry value cannot over-allocate.
+        LoadRegString(registry, regKey, CONFIG_ROOTS, MCP_MAX_ROOTS_BYTES, Config.Roots);
+        LoadRegString(registry, regKey, CONFIG_AUDITPATH, MCP_MAX_AUDITPATH_BYTES, Config.AuditPath);
     }
 }
 
@@ -234,9 +255,13 @@ CPluginInterface::SaveConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
     registry->SetValue(regKey, CONFIG_PORT, REG_DWORD, &v, sizeof(DWORD));
     v = Config.ReadBeyondRoots;
     registry->SetValue(regKey, CONFIG_READBEYOND, REG_DWORD, &v, sizeof(DWORD));
-    // Persist the allowlist text with its terminator so GetSize/GetValue round-trips.
+    v = Config.AuditMaxKB;
+    registry->SetValue(regKey, CONFIG_AUDITMAXKB, REG_DWORD, &v, sizeof(DWORD));
+    // Persist the variable-length strings with their terminator so GetSize/GetValue round-trips.
     registry->SetValue(regKey, CONFIG_ROOTS, REG_SZ, Config.Roots.c_str(),
                        (DWORD)(Config.Roots.size() + 1));
+    registry->SetValue(regKey, CONFIG_AUDITPATH, REG_SZ, Config.AuditPath.c_str(),
+                       (DWORD)(Config.AuditPath.size() + 1));
 }
 
 void WINAPI

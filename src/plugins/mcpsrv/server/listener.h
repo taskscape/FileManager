@@ -27,19 +27,35 @@
 #include <ws2tcpip.h>
 
 #include <memory> // the engine context + endpoint are held by unique_ptr
+#include <string> // CMcpServerStartParams carries the configured text values
 
 #include "security.h"
 
-// The SDK-free endpoint, backends, and confinement policy the listener owns per
-// run are held by pointer so this header does not pull the engine/server headers
-// into every host translation unit; listener.cpp includes them and builds them.
+// The SDK-free endpoint, backends, confinement policy, and audit sink the listener
+// owns per run are held by pointer so this header does not pull the engine/server
+// headers into every host translation unit; listener.cpp includes them and builds
+// them.
 class CFileOpsWin;
 class CFtpOpsBridge;
+class CMcpAuditLog;
 namespace mcp
 {
 struct RootAllowlist;
 class CMcpHttpServer;
 } // namespace mcp
+
+// A snapshot of the configuration a Start consumes (mcp-spec.md C.7). The caller
+// (menu.cpp) fills it from the persisted CMcpConfig; Start copies what it needs,
+// so the string lifetimes only have to span the call.
+struct CMcpServerStartParams
+{
+    int PortMode = 0;         // 0 = ephemeral, 1 = fixed Port
+    int Port = 0;             // fixed port when PortMode == 1
+    std::string Roots;        // AllowRoots; empty => fail-closed (deny all disk ops)
+    bool ReadBeyondRoots = false;
+    std::string AuditPath;    // AuditPath; empty => the listener picks a writable default
+    int AuditMaxKB = 4096;    // AuditMaxKB rotation threshold (0 => no rotation)
+};
 
 // Single loopback listener. One instance exists (global MCPServer); per C.5.3
 // only one listener runs at a time. All public methods are called on the main
@@ -53,15 +69,14 @@ public:
 
     // Starts the listener: mints a fresh session token, creates the loopback
     // socket, binds 127.0.0.1 (ephemeral or the configured fixed port per
-    // 'portMode'/'port', mcp-spec.md C.7), builds the MCP endpoint over the disk
-    // and FTP backends confined to 'roots' ('readBeyondRoots' relaxes reads only),
-    // listens, and launches the accept worker. An empty 'roots' is fail-closed, so
-    // disk operations are denied until the user configures a root. Returns TRUE on
-    // success. On failure writes a short human-readable reason into 'errBuf' (may
-    // be NULL) and leaves the server stopped. No-op success if already running.
-    // Call on the main thread.
-    BOOL Start(int portMode, int port, const char* roots, bool readBeyondRoots,
-               char* errBuf, int errBufSize);
+    // 'params', mcp-spec.md C.7), builds the MCP endpoint over the disk and FTP
+    // backends confined to params.Roots (ReadBeyondRoots relaxes reads only) and
+    // the rotating audit log, listens, and launches the accept worker. An empty
+    // Roots is fail-closed, so disk operations are denied until the user configures
+    // a root. Returns TRUE on success. On failure writes a short human-readable
+    // reason into 'errBuf' (may be NULL) and leaves the server stopped. No-op
+    // success if already running. Call on the main thread.
+    BOOL Start(const CMcpServerStartParams& params, char* errBuf, int errBufSize);
 
     // Stops the listener: cooperatively signals and joins the accept worker,
     // closes the socket, and clears the session token. Safe to call when already
@@ -111,6 +126,7 @@ private:
     std::unique_ptr<mcp::RootAllowlist> Policy;     // confinement roots for this run
     std::unique_ptr<CFileOpsWin> FileOps;           // disk/UNC backend over Policy
     std::unique_ptr<CFtpOpsBridge> FtpOps;          // FTP backend (ftpUnavailable w/o ftp.spl)
+    std::unique_ptr<CMcpAuditLog> AuditLog;         // rotating audit sink the endpoint records to
     std::unique_ptr<mcp::CMcpHttpServer> Endpoint;  // HTTP/MCP endpoint the worker serves
 };
 

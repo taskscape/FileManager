@@ -1148,6 +1148,13 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-http-socket.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-mcp-http-socket.ps1 ($architecture)"
+    # MCP audit log (mcp-spec.md T4.4 / C.6.4): the rotating append-only sink the
+    # endpoint records every tool call to builds as mcpsrv.spl does (PCH=NotUsing,
+    # both char signednesses) and is exercised against a real temp log file (record
+    # shape, token-prefix-only, byte counts, one-line flattening, size rotation).
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-audit.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-mcp-audit.ps1 ($architecture)"
 }
 
 $cmarkSkipReason = $null
