@@ -19,6 +19,7 @@
 #include <vector> // sized buffer for the variable-length allowlist registry value
 
 #include "server/listener.h"
+#include "dlg_config.h" // the Configuration dialog (IDD_MCP_CONFIG, T4.1)
 
 // Plugin interface object whose methods are called by Salamander
 CPluginInterface PluginInterface;
@@ -122,6 +123,13 @@ int WINAPI SalamanderPluginGetReqVer()
     return LAST_VERSION_OF_SALAMANDER;
 }
 
+// WinLib routes a dialog's F1/Help button here; forward to the plug-in's .chm so
+// the Configuration dialog's Help button (IDH_CONFIG) opens context help.
+void WINAPI HTMLHelpCallback(HWND hWindow, UINT helpID)
+{
+    SalamanderGeneral->OpenHtmlHelp(hWindow, HHCDisplayContext, helpID, FALSE);
+}
+
 //
 // ****************************************************************************
 // SalamanderPluginEntry
@@ -155,6 +163,12 @@ CPluginInterfaceAbstract* WINAPI SalamanderPluginEntry(CSalamanderPluginEntryAbs
 
     // Register the name of the help file
     SalamanderGeneral->SetHelpFileName("mcpsrv.chm");
+
+    // Initialize WinLib before any CDialog is constructed (the Configuration dialog
+    // is a WinLib CDialog, T4.1); SetupWinLibHelp wires dialog Help to our .chm.
+    if (!InitializeWinLib(PluginNameShort /* do not translate! */, DLLInstance))
+        return NULL;
+    SetupWinLibHelp(HTMLHelpCallback);
 
     // Declare configuration + load/save so the Plugins Manager offers Configuration
     // and Salamander persists our registry subkey (mcp-spec.md C.5.1).
@@ -191,6 +205,10 @@ CPluginInterface::Release(HWND parent, BOOL force)
     // The skeleton has no long-running operations yet, so unload never has to be
     // refused; T4.6 adds operation abort and the force==FALSE "busy" path.
     MCPServer.Stop(force);
+    // Release WinLib on the unload path (paired with InitializeWinLib in the entry);
+    // safe only because this path always unloads. T4.6's force==FALSE "busy" refusal
+    // must return before here so WinLib is not torn down while a dialog is still up.
+    ReleaseWinLib(DLLInstance);
     return TRUE;
 }
 
@@ -281,11 +299,9 @@ CPluginInterface::SaveConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
 void WINAPI
 CPluginInterface::Configuration(HWND parent)
 {
-    // T0.1 placeholder: the real options dialog (port, allowlist, guards, audit)
-    // is implemented by T4.1 / mcp-spec.md C.8. Surfacing a note keeps the
-    // FUNCTION_CONFIGURATION contract honest without shipping a stub dialog.
-    SalamanderGeneral->SalMessageBox(parent, LoadStr(IDS_NOT_IMPLEMENTED),
-                                     LoadStr(IDS_PLUGINNAME), MB_OK | MB_ICONINFORMATION);
+    // The options dialog (port mode, allowlist, guards, audit) edits the in-memory
+    // Config; Salamander persists it through SaveConfiguration (T4.1 / mcp-spec.md C.8).
+    OpenMcpConfigDialog(parent);
 }
 
 void WINAPI

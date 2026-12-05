@@ -127,6 +127,10 @@
     </ClCompile>
     <ClCompile Include="..\..\shared\mhandles.cpp">
     </ClCompile>
+    <ClCompile Include="..\..\shared\winliblt.cpp">
+      <!-- WinLib (CDialog/CTransferInfo) backs the Configuration dialog; shared TU
+           that uses the plug-in PCH like auxtools.cpp. -->
+    </ClCompile>
     <ClCompile Include="..\bridge\ftp_automation_resolver.cpp">
       <!-- Host-independent resolver (mcp-spec.md C.4.1): no precomp.h so the same
            source also compiles into the T0.4 proof harness. -->
@@ -147,6 +151,9 @@
            injected), so the same source compiles into the T4.2 probe
            (tools/mcp_ftpops_marshalled_probe.cpp). No plug-in PCH. -->
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\dlg_config.cpp">
+      <!-- Host-only WinLib CDialog; uses the plug-in PCH (precomp.h) like menu.cpp. -->
     </ClCompile>
     <ClCompile Include="..\mcpsrv.cpp">
     </ClCompile>
@@ -225,6 +232,8 @@
     </ClInclude>
     <ClInclude Include="..\..\shared\mhandles.h">
     </ClInclude>
+    <ClInclude Include="..\..\shared\winliblt.h">
+    </ClInclude>
     <ClInclude Include="..\..\shared\spl_base.h">
     </ClInclude>
     <ClInclude Include="..\..\shared\spl_com.h">
@@ -240,6 +249,8 @@
     <ClInclude Include="..\..\shared\spl_vers.h">
     </ClInclude>
     <ClInclude Include="..\mcpsrv.h">
+    </ClInclude>
+    <ClInclude Include="..\dlg_config.h">
     </ClInclude>
     <ClInclude Include="..\bridge\ftp_automation_resolver.h">
     </ClInclude>

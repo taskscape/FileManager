@@ -16,6 +16,7 @@
 #include "precomp.h"
 
 #include "server/listener.h"
+#include "dlg_config.h" // CMD_CONFIG opens the Configuration dialog (IDD_MCP_CONFIG)
 
 // ****************************************************************************
 // MENU SECTION
@@ -119,10 +120,9 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
     }
 
     case CMD_CONFIG:
-        // The Configuration dialog (IDD_MCP_CONFIG) lands in T4.1's dialog increment
-        // (mcp-spec.md C.8); until then this command and the Plugins-Manager
-        // Configuration entry surface the same honest note.
-        SalamanderGeneral->ShowMessageBox(LoadStr(IDS_NOT_IMPLEMENTED), LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+        // Same dialog as the Plugins-Manager Configuration entry (mcp-spec.md C.8);
+        // edits take effect on the next Start, so this is allowed while running.
+        OpenMcpConfigDialog(parent);
         break;
 
     default:

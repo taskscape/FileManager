@@ -34,11 +34,50 @@
 #define IDS_STATUS_RUNNING       61
 #define IDS_STATUS_STOPPED       62
 
+// Configuration dialog runtime strings (T4.1 / C.8). Control labels live in the
+// dialog template; these are the messages and browse captions shown at run time.
+#define IDS_CFG_PORT_RANGE       63
+#define IDS_CFG_ROOT_NOT_DIR     64
+#define IDS_CFG_BROWSE_ROOT_TITLE 65
+#define IDS_CFG_BROWSE_ROOT_TEXT 66
+#define IDS_CFG_AUDIT_TITLE      67
+#define IDS_CFG_MAXKB_RANGE      68
+
 // Help context ids (one per menu command)
 #define IDH_START                900
 #define IDH_STOP                 901
 #define IDH_STATUS               902
 #define IDH_COPYTOKEN            903
 #define IDH_CONFIG               904
+
+// Dialog templates (shared ids between the SPL and the .slg modules). Resource
+// range starts at 8000; control range at 8200 (see mcpsrv.rh APS_NEXT values).
+#define IDD_MCP_CONFIG           8000
+
+// IDD_MCP_CONFIG controls
+#define IDC_MCP_PORT_EPHEMERAL   8200
+#define IDC_MCP_PORT_FIXED       8201
+#define IDC_MCP_PORT             8202
+#define IDC_MCP_AUTOSTART        8203
+#define IDC_MCP_ROOTS            8204
+#define IDC_MCP_ROOT_ADD         8205
+#define IDC_MCP_ROOT_REMOVE      8206
+#define IDC_MCP_READBEYOND       8207
+#define IDC_MCP_DEFAULTOVERWRITE 8208
+#define IDC_MCP_AUDITPATH        8209
+#define IDC_MCP_AUDITBROWSE      8210
+#define IDC_MCP_AUDITMAXKB       8211
+
+// Static labels and group boxes. winresrc.h (included by lang.rc) does not define
+// the MFC IDC_STATIC (-1), so -- like every other plugin here -- each static gets
+// its own id; distinct ids also let the Translator address every caption per .slg.
+#define IDC_STATIC_1             8100
+#define IDC_STATIC_2             8101
+#define IDC_STATIC_3             8102
+#define IDC_STATIC_4             8103
+#define IDC_STATIC_5             8104
+#define IDC_STATIC_6             8105
+#define IDC_STATIC_7             8106
+#define IDC_STATIC_8             8107
 
 #endif // __MCPSRV_RH2
