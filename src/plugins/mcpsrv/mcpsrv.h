@@ -58,7 +58,11 @@ extern CMcpConfig Config;
 class CPluginInterfaceForMenuExt : public CPluginInterfaceForMenuExtAbstract
 {
 public:
-    virtual DWORD WINAPI GetMenuItemState(int id, DWORD eventMask) { return 0; }
+    // Live enable/disable for the server commands (mcp-spec.md C.5.2): Start is
+    // enabled only when stopped, Stop and Copy Token only when running. Items that
+    // are always available (Status, Configuration) register with callGetState FALSE
+    // and never reach here. Defined in menu.cpp.
+    virtual DWORD WINAPI GetMenuItemState(int id, DWORD eventMask);
     virtual BOOL WINAPI ExecuteMenuItem(CSalamanderForOperationsAbstract* salamander, HWND parent,
                                         int id, DWORD eventMask);
     virtual BOOL WINAPI HelpForMenuItem(HWND parent, int id);

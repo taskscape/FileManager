@@ -101,9 +101,26 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
         break;
 
     case CMD_COPY_TOKEN:
+    {
+        if (!MCPServer.IsRunning())
+        {
+            SalamanderGeneral->ShowMessageBox(LoadStr(IDS_SERVER_NOT_RUNNING), LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+            break;
+        }
+        // Copy the live session token to the clipboard so the user can paste it into
+        // their MCP client. It is a local secret (C.6.2): scrub our stack copy right
+        // after and never log it; CopyTextToClipboard shows its own confirmation.
+        char token[MCP_TOKEN_HEX_LEN + 1];
+        MCPServer.GetToken(token, sizeof(token));
+        SalamanderGeneral->CopyTextToClipboard(token, -1, TRUE, parent);
+        SecureZeroMemory(token, sizeof(token));
+        break;
+    }
+
     case CMD_CONFIG:
-        // Not yet implemented: Copy Token (needs the clipboard helper) and the
-        // Configuration dialog land in their later phases (mcp-spec.md C.8, T4.1).
+        // The Configuration dialog (IDD_MCP_CONFIG) lands in T4.1's dialog increment
+        // (mcp-spec.md C.8); until then this command and the Plugins-Manager
+        // Configuration entry surface the same honest note.
         SalamanderGeneral->ShowMessageBox(LoadStr(IDS_NOT_IMPLEMENTED), LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
         break;
 
@@ -112,6 +129,26 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
         break;
     }
     return FALSE; // do not clear the panel selection
+}
+
+DWORD WINAPI
+CPluginInterfaceForMenuExt::GetMenuItemState(int id, DWORD eventMask)
+{
+    CALL_STACK_MESSAGE3("CPluginInterfaceForMenuExt::GetMenuItemState(%d, %X)", id, eventMask);
+    // The server is global, not panel-bound, so the enabled state depends only on
+    // whether the listener is running (mcp-spec.md C.5.2); eventMask is irrelevant.
+    (void)eventMask;
+    BOOL running = MCPServer.IsRunning();
+    switch (id)
+    {
+    case CMD_START:
+        return running ? 0 : MENU_ITEM_STATE_ENABLED; // Start: only when stopped
+    case CMD_STOP:
+    case CMD_COPY_TOKEN:
+        return running ? MENU_ITEM_STATE_ENABLED : 0; // Stop / Copy Token: only when running
+    default:
+        return MENU_ITEM_STATE_ENABLED; // Status / Configuration: always available
+    }
 }
 
 BOOL WINAPI

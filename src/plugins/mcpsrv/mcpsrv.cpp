@@ -239,6 +239,14 @@ CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
         LoadRegString(registry, regKey, CONFIG_ROOTS, MCP_MAX_ROOTS_BYTES, Config.Roots);
         LoadRegString(registry, regKey, CONFIG_AUDITPATH, MCP_MAX_AUDITPATH_BYTES, Config.AuditPath);
     }
+
+    // Auto-start (C.7 AutoStart): start the server through the normal menu path once
+    // Salamander is idle (fully loaded, no modal open), rather than binding a socket
+    // mid-load. PostMenuExtCommand(.., waitForSalIdle=TRUE) marshals CMD_START onto
+    // the main thread at that point (mcp-spec.md C.5.2/C.5.3). A fresh install has
+    // no stored config (regKey == NULL) so AutoStart stays its safe default of 0.
+    if (Config.AutoStart)
+        SalamanderGeneral->PostMenuExtCommand(CMD_START, TRUE);
 }
 
 void WINAPI
@@ -294,16 +302,20 @@ MENU_TEMPLATE_ITEM PluginMenu[] =
 };
 */
 
-    // All commands stay enabled regardless of panel state (the server is global, not
-    // path-bound). callGetState is FALSE until T4 wires live start/stop state.
-    salamander->AddMenuItem(-1, LoadStr(IDS_MENU_START), 0, CMD_START, FALSE,
+    // The server is global, not path-bound, so panel state never gates these items
+    // (state_or/state_and stay MENU_EVENT_TRUE). Start/Stop/Copy-Token pass
+    // callGetState=TRUE so Salamander queries GetMenuItemState for live enablement
+    // (Start when stopped; Stop and Copy Token when running). Status and
+    // Configuration are always available, so they skip the callback (mcp-spec.md
+    // C.5.2).
+    salamander->AddMenuItem(-1, LoadStr(IDS_MENU_START), 0, CMD_START, TRUE,
                             MENU_EVENT_TRUE, MENU_EVENT_TRUE, MENU_SKILLLEVEL_ALL);
-    salamander->AddMenuItem(-1, LoadStr(IDS_MENU_STOP), 0, CMD_STOP, FALSE,
+    salamander->AddMenuItem(-1, LoadStr(IDS_MENU_STOP), 0, CMD_STOP, TRUE,
                             MENU_EVENT_TRUE, MENU_EVENT_TRUE, MENU_SKILLLEVEL_ALL);
     salamander->AddMenuItem(-1, LoadStr(IDS_MENU_STATUS), 0, CMD_STATUS, FALSE,
                             MENU_EVENT_TRUE, MENU_EVENT_TRUE, MENU_SKILLLEVEL_ALL);
     salamander->AddMenuItem(-1, NULL, 0, 0, FALSE, 0, 0, MENU_SKILLLEVEL_ALL); // separator
-    salamander->AddMenuItem(-1, LoadStr(IDS_MENU_COPYTOKEN), 0, CMD_COPY_TOKEN, FALSE,
+    salamander->AddMenuItem(-1, LoadStr(IDS_MENU_COPYTOKEN), 0, CMD_COPY_TOKEN, TRUE,
                             MENU_EVENT_TRUE, MENU_EVENT_TRUE, MENU_SKILLLEVEL_ALL);
     salamander->AddMenuItem(-1, LoadStr(IDS_MENU_CONFIG), 0, CMD_CONFIG, FALSE,
                             MENU_EVENT_TRUE, MENU_EVENT_TRUE, MENU_SKILLLEVEL_ALL);
