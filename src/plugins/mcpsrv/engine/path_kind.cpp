@@ -101,4 +101,53 @@ PathSpec MakePathSpec(const std::string& raw)
     return spec;
 }
 
+std::string RedactSecretsForAudit(const std::string& detail)
+{
+    // Centralize the D-05 guarantee: whatever a caller passes as an audit detail,
+    // remove any URL userinfo so a stored FTP password can never reach the log.
+    // Only "user:password@" inside a "scheme://authority" span is dropped; the
+    // scheme, host, and path survive. Non-URL details (bookmark handles, counts,
+    // disk paths, error codes) contain no "://" and are returned verbatim. All
+    // comparisons are against positive ASCII bytes, so nothing depends on `char`
+    // signedness (/J and the console test agree byte-for-byte).
+    std::string out;
+    out.reserve(detail.size());
+    size_t i = 0;
+    while (i < detail.size())
+    {
+        if (detail.compare(i, 3, "://") != 0)
+        {
+            out.push_back(detail[i]);
+            ++i;
+            continue;
+        }
+        out.append("://");
+        i += 3;
+        // The authority runs to the first '/', '?' or '#'; a '@' within it ends
+        // the userinfo we must drop.
+        size_t authEnd = i;
+        size_t at = std::string::npos;
+        while (authEnd < detail.size())
+        {
+            char c = detail[authEnd];
+            if (c == '/' || c == '?' || c == '#')
+                break;
+            if (c == '@' && at == std::string::npos)
+                at = authEnd;
+            ++authEnd;
+        }
+        if (at != std::string::npos)
+        {
+            out.append("<redacted>");
+            out.append(detail, at, authEnd - at); // keep "@host[:port]"
+        }
+        else
+        {
+            out.append(detail, i, authEnd - i); // no userinfo: authority verbatim
+        }
+        i = authEnd;
+    }
+    return out;
+}
+
 } // namespace mcp
