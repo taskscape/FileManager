@@ -72,10 +72,17 @@ try {
     if ([string]::IsNullOrWhiteSpace($resolvedFtpSpl)) {
         $buildDir = (Join-Path $workDirectory 'ftpbuild').TrimEnd('\') + '\'
         New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+        # Hand OPENSAL_BUILD_DIR through a quoted `set` assignment (the output
+        # redirect root, trailing backslash required by the project's OutDir
+        # concatenation) rather than an unquoted /p:. A TestResults path under a
+        # checkout whose name contains spaces would otherwise split into several
+        # MSBuild arguments and fail the build before compilation. Mirrors
+        # scripts/runtests.ps1 Build-ReleaseGateDebugArtifacts for parity.
         $buildCommand = $cleanPreamble +
             ' && call "' + $vsDevCmd + '" -arch=' + $Architecture + ' -host_arch=x64' +
+            ' && set "OPENSAL_BUILD_DIR=' + $buildDir + '"' +
             ' && msbuild "' + $ftpProject + '" /t:Build /p:Configuration=Debug /p:Platform=' + $platform +
-            ' /p:PlatformToolset=v145 /p:OPENSAL_BUILD_DIR=' + $buildDir + ' /m:1 /nr:false /v:m'
+            ' /p:PlatformToolset=v145 /m:1 /nr:false /v:m'
         & $env:ComSpec /d /s /c $buildCommand
         if ($LASTEXITCODE -ne 0) {
             throw "Building ftp.spl ($platform) for the resolution probe failed with exit code $LASTEXITCODE."

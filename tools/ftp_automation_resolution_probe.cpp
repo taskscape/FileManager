@@ -19,6 +19,12 @@
 //      state, again without crashing.
 //
 // usage: ftp_automation_resolution_probe <path-to-ftp.spl>
+//
+// Entry point is wmain, not main: the ftp.spl path arrives as a native wide
+// argument straight from the OS, so a checkout directory with non-ACP
+// characters survives intact for LoadLibraryW. Narrow main would route the
+// path through the process ANSI code page first, where such characters become
+// '?' and LoadLibraryW could never find the module.
 
 #include <windows.h>
 
@@ -40,7 +46,7 @@ void Check(bool ok, const char* description)
 
 } // namespace
 
-int main(int argc, char** argv)
+int wmain(int argc, wchar_t** argv)
 {
     if (argc < 2)
     {
@@ -49,7 +55,9 @@ int main(int argc, char** argv)
     }
 
     printf("FTP automation interface resolution probe (T0.4)\n");
-    printf("ftp.spl under test: %s\n", argv[1]);
+    // %ls prints the wide path verbatim; no ANSI narrowing of a path we must
+    // later hand to LoadLibraryW unchanged.
+    printf("ftp.spl under test: %ls\n", argv[1]);
     printf("consumer built for interface version: %d (current)\n\n",
            FTP_AUTOMATION_VERSION_CURRENT);
 
@@ -64,15 +72,10 @@ int main(int argc, char** argv)
               "absence of ftp.spl reports a clean \"FTP unavailable\" (not loaded)");
     }
 
-    // Load the REAL built ftp.spl into this process.
-    wchar_t widePath[2048];
-    if (MultiByteToWideChar(CP_ACP, 0, argv[1], -1, widePath,
-                            (int)(sizeof(widePath) / sizeof(widePath[0]))) == 0)
-    {
-        printf("[FAIL] could not widen ftp.spl path (err=%lu)\n", GetLastError());
-        return 1;
-    }
-    HMODULE ftpModule = LoadLibraryW(widePath);
+    // Load the REAL built ftp.spl into this process. argv[1] is already the
+    // native wide path (wmain), so it goes straight to LoadLibraryW with no
+    // lossy code-page conversion.
+    HMODULE ftpModule = LoadLibraryW(argv[1]);
     Check(ftpModule != NULL, "LoadLibraryW(ftp.spl) succeeds");
     if (ftpModule == NULL)
     {
