@@ -127,6 +127,14 @@
     </ClCompile>
     <ClCompile Include="..\..\shared\mhandles.cpp">
     </ClCompile>
+    <ClCompile Include="..\bridge\ftp_automation_resolver.cpp">
+      <!-- Host-independent resolver (mcp-spec.md C.4.1): no precomp.h so the same
+           source also compiles into the T0.4 proof harness. -->
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="..\mcpsrv.cpp">
     </ClCompile>
     <ClCompile Include="..\menu.cpp">
@@ -181,6 +189,10 @@
     <ClInclude Include="..\..\shared\spl_vers.h">
     </ClInclude>
     <ClInclude Include="..\mcpsrv.h">
+    </ClInclude>
+    <ClInclude Include="..\bridge\ftp_automation_resolver.h">
+    </ClInclude>
+    <ClInclude Include="..\..\ftp\ftpautomation.h">
     </ClInclude>
     <ClInclude Include="..\server\listener.h">
     </ClInclude>

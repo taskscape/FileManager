@@ -16,6 +16,9 @@
     <Filter Include="server">
       <UniqueIdentifier>{c4d7e018-6f2a-4d93-b5e1-7a9c3f0b2d46}</UniqueIdentifier>
     </Filter>
+    <Filter Include="bridge">
+      <UniqueIdentifier>{e8f3a124-1b57-4c69-9d02-4a6b8e1f3c70}</UniqueIdentifier>
+    </Filter>
     <Filter Include="engine">
       <UniqueIdentifier>{e5f8a129-7b3c-4ea4-96f2-8b0d4c1e3a57}</UniqueIdentifier>
     </Filter>
@@ -32,6 +35,9 @@
     </ClCompile>
     <ClCompile Include="..\server\security.cpp">
       <Filter>server</Filter>
+    </ClCompile>
+    <ClCompile Include="..\bridge\ftp_automation_resolver.cpp">
+      <Filter>bridge</Filter>
     </ClCompile>
     <ClCompile Include="..\engine\jsonrpc.cpp">
       <Filter>engine</Filter>
@@ -67,6 +73,12 @@
     </ClInclude>
     <ClInclude Include="..\server\security.h">
       <Filter>server</Filter>
+    </ClInclude>
+    <ClInclude Include="..\bridge\ftp_automation_resolver.h">
+      <Filter>bridge</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\ftp\ftpautomation.h">
+      <Filter>bridge</Filter>
     </ClInclude>
     <ClInclude Include="..\engine\mcp_engine.h">
       <Filter>engine</Filter>
