@@ -16,6 +16,8 @@
 
 #include "precomp.h"
 
+#include <vector> // sized buffer for the variable-length allowlist registry value
+
 #include "server/listener.h"
 
 // Plugin interface object whose methods are called by Salamander
@@ -39,12 +41,15 @@ CSalamanderDebugAbstract* SalamanderDebug = NULL;
 // Variable required by "spl_com.h"
 int SalamanderVersion = 0;
 
-// Persisted configuration with safe defaults (ephemeral port, server off).
+// Persisted configuration with safe defaults (ephemeral port, server off, and an
+// empty allowlist: disk operations are fail-closed until the user names a root).
 CMcpConfig Config = {
     1, // Version (see CURRENT_CONFIG_VERSION)
     0, // AutoStart: off by default (mcp-spec.md D-06: the server is opt-in)
     0, // PortMode: ephemeral
     0, // Port
+    0, // ReadBeyondRoots: off by default (reads confined to the roots too, C.6.3)
+       // Roots: empty std::string (deny-all until configured)
 };
 
 // Config schema version; bump when the stored layout changes so LoadConfiguration can migrate.
@@ -54,6 +59,13 @@ static const char* CONFIG_VERSION = "Version";
 static const char* CONFIG_AUTOSTART = "Auto Start";
 static const char* CONFIG_PORTMODE = "Port Mode";
 static const char* CONFIG_PORT = "Port";
+static const char* CONFIG_READBEYOND = "Read Beyond Roots";
+static const char* CONFIG_ROOTS = "Roots";
+
+// An upper bound on the persisted allowlist text so a corrupt or hostile registry
+// value cannot make LoadConfiguration over-allocate (the allowlist is a short list
+// of disk roots, not a document).
+static const DWORD MCP_MAX_ROOTS_BYTES = 64u * 1024u;
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 {
@@ -190,6 +202,21 @@ CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
             // Clamp to a valid TCP port; 0 means "let the OS choose" under ephemeral mode.
             Config.Port = (v <= 65535) ? (int)v : 0;
         }
+        if (registry->GetValue(regKey, CONFIG_READBEYOND, REG_DWORD, &v, sizeof(DWORD)))
+            Config.ReadBeyondRoots = (v != 0) ? 1 : 0;
+        // The allowlist is variable-length text: size it from the stored value and
+        // cap it, so a malformed registry value cannot drive a large allocation.
+        DWORD rootsSize = 0;
+        if (registry->GetSize(regKey, CONFIG_ROOTS, REG_SZ, rootsSize) &&
+            rootsSize > 0 && rootsSize <= MCP_MAX_ROOTS_BYTES)
+        {
+            std::vector<char> buf(rootsSize);
+            if (registry->GetValue(regKey, CONFIG_ROOTS, REG_SZ, buf.data(), rootsSize))
+            {
+                buf[rootsSize - 1] = 0; // defend against a non-terminated stored value
+                Config.Roots.assign(buf.data());
+            }
+        }
     }
 }
 
@@ -205,6 +232,11 @@ CPluginInterface::SaveConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
     registry->SetValue(regKey, CONFIG_PORTMODE, REG_DWORD, &v, sizeof(DWORD));
     v = Config.Port;
     registry->SetValue(regKey, CONFIG_PORT, REG_DWORD, &v, sizeof(DWORD));
+    v = Config.ReadBeyondRoots;
+    registry->SetValue(regKey, CONFIG_READBEYOND, REG_DWORD, &v, sizeof(DWORD));
+    // Persist the allowlist text with its terminator so GetSize/GetValue round-trips.
+    registry->SetValue(regKey, CONFIG_ROOTS, REG_SZ, Config.Roots.c_str(),
+                       (DWORD)(Config.Roots.size() + 1));
 }
 
 void WINAPI

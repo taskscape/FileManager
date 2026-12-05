@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <string> // CMcpConfig::Roots (the confinement allowlist is text, C.7)
+
 // Global data
 extern HINSTANCE DLLInstance; // Handle to SPL - language-independent resources
 extern HINSTANCE HLanguage;   // Handle to SLG - language-dependent resources
@@ -28,15 +30,19 @@ char* LoadStr(int resID);
 #define CMD_COPY_TOKEN 4
 #define CMD_CONFIG 5
 
-// Persisted configuration. T0.1 scaffolds only the load/save plumbing so
-// FUNCTION_LOADSAVECONFIGURATION is exercised; the full option set in
-// mcp-spec.md C.7 is filled in by T4.1.
+// Persisted configuration (mcp-spec.md C.7). The confinement allowlist and its
+// read-beyond flag are persisted and consumed now (they are what the wired MCP
+// endpoint confines disk operations against); the full option set and the editing
+// dialog are still T4.1. Keep the std::string member last so the int members stay
+// aggregate-initializable.
 struct CMcpConfig
 {
-    int Version;   // config schema version (CURRENT_CONFIG_VERSION)
-    int AutoStart; // start the loopback server on plugin load (0 = no)
-    int PortMode;  // 0 = ephemeral, 1 = fixed Port
-    int Port;      // fixed port when PortMode == 1
+    int Version;         // config schema version (CURRENT_CONFIG_VERSION)
+    int AutoStart;       // start the loopback server on plugin load (0 = no)
+    int PortMode;        // 0 = ephemeral, 1 = fixed Port
+    int Port;            // fixed port when PortMode == 1
+    int ReadBeyondRoots; // 1 = reads may escape the roots; writes are always confined (C.6.3)
+    std::string Roots;   // newline/';'-separated disk roots (C.7); empty = fail-closed (deny all)
 };
 
 extern CMcpConfig Config;

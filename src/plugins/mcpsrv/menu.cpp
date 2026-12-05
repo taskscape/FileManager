@@ -44,7 +44,10 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
             break;
         }
         char err[256];
-        if (MCPServer.Start(Config.PortMode, Config.Port, err, sizeof(err)))
+        // Confine disk operations to the configured allowlist (empty => fail-closed,
+        // mcp-spec.md C.6.3/C.7). The listener parses the roots at Start.
+        if (MCPServer.Start(Config.PortMode, Config.Port, Config.Roots.c_str(),
+                            Config.ReadBeyondRoots != 0, err, sizeof(err)))
         {
             char endpoint[64];
             MCPServer.GetEndpoint(endpoint, sizeof(endpoint));

@@ -7,12 +7,15 @@
 //
 // This is a part of the File Manager SDK library.
 //
-// In-process loopback MCP server skeleton (mcp-spec.md C.6.1 transport,
-// C.5.3 threading). This phase stands up the listener lifecycle only: it binds
-// strictly to 127.0.0.1, mints a session token on Start, accepts loopback
-// connections on a plug-in-owned worker thread, refuses non-loopback peers, and
-// tears down cleanly on Stop and on plug-in unload. HTTP/1.1 + SSE framing and
-// MCP tool dispatch are deliberately NOT here yet (later phases: C.3, C.2.3).
+// In-process loopback MCP server (mcp-spec.md C.6.1 transport, C.5.3 threading).
+// It binds strictly to 127.0.0.1, mints a session token on Start, accepts
+// loopback connections on a plug-in-owned worker thread, refuses non-loopback
+// peers, and tears down cleanly on Stop and on plug-in unload. Each accepted
+// connection is served by the SDK-free MCP-over-HTTP endpoint (CMcpHttpServer)
+// over a socket-backed IByteChannel, against the disk backend (confined to the
+// configured roots) and the FTP bridge. Still later: the text/event-stream (GET)
+// progress channel and per-connection workers (C.3.1), the audit log (T4.4), and
+// forced operation-abort on a busy Stop (T4.6).
 //
 //****************************************************************************
 
@@ -23,7 +26,20 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <memory> // the engine context + endpoint are held by unique_ptr
+
 #include "security.h"
+
+// The SDK-free endpoint, backends, and confinement policy the listener owns per
+// run are held by pointer so this header does not pull the engine/server headers
+// into every host translation unit; listener.cpp includes them and builds them.
+class CFileOpsWin;
+class CFtpOpsBridge;
+namespace mcp
+{
+struct RootAllowlist;
+class CMcpHttpServer;
+} // namespace mcp
 
 // Single loopback listener. One instance exists (global MCPServer); per C.5.3
 // only one listener runs at a time. All public methods are called on the main
@@ -37,11 +53,15 @@ public:
 
     // Starts the listener: mints a fresh session token, creates the loopback
     // socket, binds 127.0.0.1 (ephemeral or the configured fixed port per
-    // 'portMode'/'port', mcp-spec.md C.7), listens, and launches the accept
-    // worker. Returns TRUE on success. On failure writes a short human-readable
-    // reason into 'errBuf' (may be NULL) and leaves the server stopped.
-    // No-op success if already running. Call on the main thread.
-    BOOL Start(int portMode, int port, char* errBuf, int errBufSize);
+    // 'portMode'/'port', mcp-spec.md C.7), builds the MCP endpoint over the disk
+    // and FTP backends confined to 'roots' ('readBeyondRoots' relaxes reads only),
+    // listens, and launches the accept worker. An empty 'roots' is fail-closed, so
+    // disk operations are denied until the user configures a root. Returns TRUE on
+    // success. On failure writes a short human-readable reason into 'errBuf' (may
+    // be NULL) and leaves the server stopped. No-op success if already running.
+    // Call on the main thread.
+    BOOL Start(int portMode, int port, const char* roots, bool readBeyondRoots,
+               char* errBuf, int errBufSize);
 
     // Stops the listener: cooperatively signals and joins the accept worker,
     // closes the socket, and clears the session token. Safe to call when already
@@ -83,6 +103,15 @@ private:
     int BoundPort;              // actual bound TCP port (resolved for ephemeral mode)
     volatile LONG AcceptedCount;
     char Token[MCP_TOKEN_HEX_LEN + 1];
+
+    // Built on Start, destroyed on Stop after the accept worker has joined, so the
+    // worker only ever touches a fully-built endpoint. Declared after the fields
+    // above and in dependency order (Policy <- FileOps, then Endpoint) so member
+    // teardown destroys the endpoint before the backends/policy it points at.
+    std::unique_ptr<mcp::RootAllowlist> Policy;     // confinement roots for this run
+    std::unique_ptr<CFileOpsWin> FileOps;           // disk/UNC backend over Policy
+    std::unique_ptr<CFtpOpsBridge> FtpOps;          // FTP backend (ftpUnavailable w/o ftp.spl)
+    std::unique_ptr<mcp::CMcpHttpServer> Endpoint;  // HTTP/MCP endpoint the worker serves
 };
 
 // The one listener instance (defined in listener.cpp), driven by the menu commands.

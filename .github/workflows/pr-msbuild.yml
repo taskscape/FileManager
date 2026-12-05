@@ -166,6 +166,17 @@ jobs:
         # C.3.1/C.3.2/C.6.2).
         run: .\tools\test-mcp-http-server.ps1 -Architecture x64
 
+      - name: Exercise MCP-over-HTTP loopback socket end-to-end (T4)
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: the socket channel the listener
+        # serves each connection through, built with the real HTTP endpoint + Win32
+        # disk backend + FTP bridge (PCH=NotUsing, both char signednesses) and
+        # exercised over a real 127.0.0.1 connection against a temp file system
+        # (mcp-spec.md C.6.1). x64-only like the in-memory HTTP probe above; the
+        # x86 __stdcall surface it links (the FTP bridge/resolver vtable) is already
+        # gated on both architectures by the FTP-ops bridge step below.
+        run: .\tools\test-mcp-http-socket.ps1 -Architecture x64
+
       - name: Exercise MCP Server FTP automation interface resolution (T0.4)
         # Runs in BOTH matrix jobs, unlike the x64-only probes above: the
         # GetFTPAutomationInterface export name is .def-mapped over an x86

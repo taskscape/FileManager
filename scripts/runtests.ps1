@@ -1140,6 +1140,14 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-http-server.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-mcp-http-server.ps1 ($architecture)"
+    # MCP-over-HTTP loopback-socket end-to-end (mcp-spec.md T4 / C.6.1): the socket
+    # channel the listener serves each connection through, built with the real HTTP
+    # endpoint + Win32 disk backend + FTP bridge (PCH=NotUsing, both char
+    # signednesses) and exercised over a real 127.0.0.1 connection against a temp
+    # file system -- the SDK-free server stack end to end, no plug-in host.
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-http-socket.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-mcp-http-socket.ps1 ($architecture)"
 }
 
 $cmarkSkipReason = $null

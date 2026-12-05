@@ -17,7 +17,18 @@
 
 #include "precomp.h"
 
+#include <string>
+
 #include "server/listener.h"
+
+// The SDK-free endpoint stack the listener now serves each loopback connection
+// through. These headers are standard-library + engine only (no precomp/SDK), so
+// including them in this PCH-using TU is safe; winsock2.h is already in via
+// listener.h before any windows.h (precomp sets WIN32_LEAN_AND_MEAN).
+#include "server/socket_channel.h" // mcp::CSocketByteChannel (+ mcp::CMcpHttpServer via http_server.h)
+#include "server/fileops_win.h"    // CFileOpsWin
+#include "bridge/ftpops_bridge.h"  // CFtpOpsBridge
+#include "engine/path_kind.h"      // mcp::ParseRootAllowlist, mcp::RootAllowlist
 
 // ws2_32.lib (sockets) and bcrypt.lib (CNG, via security.cpp) are also added to
 // the project link inputs; the pragma keeps the dependency visible at the use site.
@@ -118,7 +129,8 @@ void CMcpServer::CloseListenSocket()
     BoundPort = 0;
 }
 
-BOOL CMcpServer::Start(int portMode, int port, char* errBuf, int errBufSize)
+BOOL CMcpServer::Start(int portMode, int port, const char* roots, bool readBeyondRoots,
+                       char* errBuf, int errBufSize)
 {
     CALL_STACK_MESSAGE3("CMcpServer::Start(%d, %d, ,)", portMode, port);
     if (errBuf != NULL && errBufSize > 0)
@@ -173,10 +185,32 @@ BOOL CMcpServer::Start(int portMode, int port, char* errBuf, int errBufSize)
 
     AcceptedCount = 0;
 
+    // Build the MCP endpoint this run will serve BEFORE launching the worker, so
+    // the accept loop only ever touches a fully-constructed endpoint. The policy
+    // is parsed from the configured roots (empty => fail-closed); the backends and
+    // policy are owned here and outlive the endpoint that points at them. The audit
+    // sink is not wired yet (TODO(T4.4)); the engine treats a null audit as "no
+    // sink" rather than failing, so tool calls still run and simply go unrecorded.
+    Policy = std::make_unique<mcp::RootAllowlist>(
+        mcp::ParseRootAllowlist(roots != NULL ? std::string(roots) : std::string(), readBeyondRoots));
+    FileOps = std::make_unique<CFileOpsWin>(*Policy);
+    FtpOps = std::make_unique<CFtpOpsBridge>();
+
+    mcp::McpEngineContext endpointContext;
+    endpointContext.fileOps = FileOps.get();
+    endpointContext.ftpOps = FtpOps.get();
+    endpointContext.audit = nullptr; // TODO(T4.4): wire the rotating audit log
+    endpointContext.policy = Policy.get();
+    Endpoint = std::make_unique<mcp::CMcpHttpServer>(std::string(Token), endpointContext);
+
     // Launch the accept loop on a CThreadQueue worker (no raw CreateThread; C.5.3).
     WorkerThread = Workers.StartThread(AcceptLoopBody, this);
     if (WorkerThread == NULL)
     {
+        Endpoint.reset();
+        FtpOps.reset();
+        FileOps.reset();
+        Policy.reset();
         CloseListenSocket();
         WSACleanup();
         WsaStarted = FALSE;
@@ -220,6 +254,13 @@ void CMcpServer::Stop(BOOL force)
         Workers.KillThread(worker); // signals the stop event, then safe-joins (no TerminateThread)
 
     EnterCriticalSection(&CS);
+    // The worker has fully exited (KillThread joined it), so the accept loop no
+    // longer touches the endpoint; tear it down before the backends/policy it
+    // points at (reverse of the build order in Start).
+    Endpoint.reset();
+    FtpOps.reset();
+    FileOps.reset();
+    Policy.reset();
     CloseListenSocket();
     if (WsaStarted)
     {
@@ -326,10 +367,27 @@ void CMcpServer::RunAcceptLoop(HANDLE stopEvent)
                 continue;
             }
 
-            // T0.2 skeleton: HTTP/1.1 + SSE framing and MCP dispatch are not here yet
-            // (later phases, C.3). Record the accepted loopback connection and close
-            // it cleanly so the listener lifecycle is observable end to end.
             InterlockedIncrement(&AcceptedCount);
+
+            // Serve exactly one MCP-over-HTTP request on this loopback connection
+            // through the shared endpoint, then close it (the endpoint sends
+            // Connection: close). A receive timeout bounds a client that connects
+            // and then stalls mid-request so it cannot pin this worker; it does not
+            // bound a legitimate long operation, which runs inside dispatch after
+            // the body is read (forced operation-abort on Stop is T4.6).
+            //
+            // Connections are served synchronously on this one accept worker for
+            // now: a single trusted local client issues one request at a time.
+            // Per-connection workers and the text/event-stream (GET) progress
+            // channel are a later increment (mcp-spec.md C.3.1, C.5.3).
+            DWORD rcvTimeoutMs = 15000;
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&rcvTimeoutMs,
+                       sizeof(rcvTimeoutMs));
+            if (Endpoint != NULL)
+            {
+                mcp::CSocketByteChannel channel(client);
+                Endpoint->HandleConnection(channel);
+            }
             closesocket(client);
         }
     }
