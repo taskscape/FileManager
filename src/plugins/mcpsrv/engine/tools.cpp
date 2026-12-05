@@ -410,6 +410,23 @@ BookmarkHandle ArgHandle(const JsonValue& args, const char* key)
     return (v != nullptr && v->Type() == JsonType::Int) ? static_cast<BookmarkHandle>(v->AsInt()) : 0;
 }
 
+bool ArgBool(const JsonValue& args, const char* key)
+{
+    const JsonValue* v = args.IsObject() ? args.Find(key) : nullptr;
+    return (v != nullptr && v->IsBool()) ? v->AsBool() : false;
+}
+
+// Collects the guard flags (mcp-spec.md D-07). Each defaults false, so a client
+// must opt in to every destructive or overwriting action.
+OpFlags ReadOpFlags(const JsonValue& args)
+{
+    OpFlags flags;
+    flags.overwrite = ArgBool(args, "overwrite");
+    flags.recursive = ArgBool(args, "recursive");
+    flags.allowDelete = ArgBool(args, "allowDelete");
+    return flags;
+}
+
 void Audit(McpEngineContext& ctx, const std::string& tool, const std::string& outcome,
            const std::string& detail)
 {
@@ -424,6 +441,42 @@ void Audit(McpEngineContext& ctx, const std::string& tool, const std::string& ou
         e.detail = RedactSecretsForAudit(detail);
         ctx.audit->Record(e);
     }
+}
+
+// Normalizes a disk path argument and confines it to the policy allowlist for the
+// given access (T1.4, mcp-spec.md C.6.3). On success fills spec.normalized with
+// the \\?\ form the operation backends use and returns true. On a rejection it
+// sets `out` to a tool-level error result — a stable form code (invalidPath,
+// streamPath, escapesRoot, shortName8dot3, devicePath, ...) for a path that
+// cannot be confined, or accessDenied for one outside the allowlist — and returns
+// false; the caller returns `out` unchanged. A null policy is treated as an empty,
+// fail-closed allowlist, so a mis-wired host confines everything out rather than
+// leaving disk operations unguarded.
+bool ResolveDiskPath(McpEngineContext& ctx, const char* tool, const std::string& raw,
+                     PathAccess access, PathSpec& spec, ToolCallOutcome& out)
+{
+    std::string normalized;
+    std::string reason;
+    if (!NormalizeDiskPath(raw, normalized, reason))
+    {
+        Audit(ctx, tool, "rejected", reason);
+        out = Ok(ErrorResult(reason.empty() ? "invalidPath" : reason,
+                             "path could not be normalized for confinement"));
+        return false;
+    }
+    static const RootAllowlist kFailClosed; // empty allowlist used when no policy is wired
+    const RootAllowlist& allow = (ctx.policy != nullptr) ? *ctx.policy : kFailClosed;
+    if (!IsDiskPathAllowed(normalized, allow, access))
+    {
+        Audit(ctx, tool, "rejected", "accessDenied");
+        out = Ok(ErrorResult("accessDenied",
+                             access == PathAccess::Write
+                                 ? "path is outside the configured write allowlist"
+                                 : "path is outside the configured read allowlist"));
+        return false;
+    }
+    spec.normalized = normalized;
+    return true;
 }
 
 // --- Individual tool handlers ------------------------------------------------
@@ -451,6 +504,10 @@ ToolCallOutcome DoFsList(const JsonValue& args, McpEngineContext& ctx)
         return Ok(ErrorResult("notImplemented",
                               "fs_list does not yet route ftp: paths; use ftp_open then ftp_list"));
     }
+    // Normalize and confine the disk path before reading (T1.4, C.6.3).
+    ToolCallOutcome denied;
+    if (!ResolveDiskPath(ctx, "fs_list", path, PathAccess::Read, spec, denied))
+        return denied;
     if (ctx.fileOps == nullptr)
         return Ok(ErrorResult("unavailable", "file operations backend is not available"));
     ListResult r = ctx.fileOps->List(spec);
@@ -485,6 +542,10 @@ ToolCallOutcome DoFsStat(const JsonValue& args, McpEngineContext& ctx)
         return Ok(ErrorResult("notImplemented",
                               "fs_stat does not yet route ftp: paths; use ftp_open then ftp_list"));
     }
+    // Normalize and confine the disk path before reading (T1.4, C.6.3).
+    ToolCallOutcome denied;
+    if (!ResolveDiskPath(ctx, "fs_stat", path, PathAccess::Read, spec, denied))
+        return denied;
     if (ctx.fileOps == nullptr)
         return Ok(ErrorResult("unavailable", "file operations backend is not available"));
     StatResult r = ctx.fileOps->Stat(spec);
@@ -512,6 +573,10 @@ ToolCallOutcome DoFsMkdir(const JsonValue& args, McpEngineContext& ctx)
         Audit(ctx, "fs_mkdir", "rejected", "invalidPath");
         return Ok(ErrorResult("invalidPath", "fs_mkdir requires a disk path"));
     }
+    // mkdir is a write: confine the target to the allowlist (T1.4, C.6.3).
+    ToolCallOutcome denied;
+    if (!ResolveDiskPath(ctx, "fs_mkdir", path, PathAccess::Write, spec, denied))
+        return denied;
     if (ctx.fileOps == nullptr)
         return Ok(ErrorResult("unavailable", "file operations backend is not available"));
     OpResult r = ctx.fileOps->MakeDir(spec);
@@ -598,6 +663,69 @@ ToolCallOutcome DoNotImplemented(const std::string& tool, McpEngineContext& ctx)
     return Ok(ErrorResult("notImplemented", tool + " lands in a later phase (T2.x/T3.x)"));
 }
 
+// fs_delete: T1.4 request validation; the removal itself lands in T2.1. Enforces
+// the allowDelete guard (D-07) and, for a disk path, normalization + write
+// confinement, before deferring the operation. The recursive/reparse guards are
+// enforced at operation time where the filesystem is known (T2.1).
+ToolCallOutcome DoFsDelete(const JsonValue& args, McpEngineContext& ctx)
+{
+    OpFlags flags = ReadOpFlags(args);
+    if (!flags.allowDelete)
+    {
+        // The guard is value-level: the schema requires the key, this requires true.
+        Audit(ctx, "fs_delete", "rejected", "allowDeleteRequired");
+        return Ok(ErrorResult("allowDeleteRequired", "fs_delete requires allowDelete:true (guard)"));
+    }
+    const std::string& path = ArgString(args, "path");
+    PathSpec spec = MakePathSpec(path);
+    if (spec.kind == PathKind::Ftp)
+        return DoNotImplemented("fs_delete", ctx); // ftp delete lands in T3.2
+    if (spec.kind != PathKind::Disk)
+    {
+        Audit(ctx, "fs_delete", "rejected", "invalidPath");
+        return Ok(ErrorResult("invalidPath", "path is not a recognized disk or ftp path"));
+    }
+    ToolCallOutcome denied;
+    if (!ResolveDiskPath(ctx, "fs_delete", path, PathAccess::Write, spec, denied))
+        return denied;
+    return DoNotImplemented("fs_delete", ctx);
+}
+
+// fs_copy / fs_move: T1.4 request validation; the transfer itself lands in
+// T2.1/T3.3. Classifies both endpoints and confines any disk endpoint — a copy
+// source is a read, a move source is removed (a write), and both targets are
+// writes (mcp-spec.md C.6.3). The overwrite guard depends on target existence,
+// so it is enforced at operation time (T2.1).
+ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, McpEngineContext& ctx)
+{
+    const bool isMove = (tool == "fs_move");
+    const std::string& source = ArgString(args, "source");
+    const std::string& target = ArgString(args, "target");
+    PathSpec srcSpec = MakePathSpec(source);
+    PathSpec dstSpec = MakePathSpec(target);
+    if (srcSpec.kind == PathKind::Unknown)
+    {
+        Audit(ctx, tool, "rejected", "invalidSource");
+        return Ok(ErrorResult("invalidPath", "source is not a recognized disk or ftp path"));
+    }
+    if (dstSpec.kind == PathKind::Unknown)
+    {
+        Audit(ctx, tool, "rejected", "invalidTarget");
+        return Ok(ErrorResult("invalidPath", "target is not a recognized disk or ftp path"));
+    }
+    ToolCallOutcome denied;
+    // ResolveDiskPath takes the tool name as const char*; fs_copy/fs_move hold it
+    // as a std::string, so pass its C string.
+    if (srcSpec.kind == PathKind::Disk &&
+        !ResolveDiskPath(ctx, tool.c_str(), source, isMove ? PathAccess::Write : PathAccess::Read, srcSpec,
+                         denied))
+        return denied;
+    if (dstSpec.kind == PathKind::Disk &&
+        !ResolveDiskPath(ctx, tool.c_str(), target, PathAccess::Write, dstSpec, denied))
+        return denied;
+    return DoNotImplemented(tool, ctx);
+}
+
 } // namespace
 
 JsonValue BuildToolsListResult()
@@ -640,8 +768,10 @@ ToolCallOutcome DispatchToolCall(const std::string& name, const JsonValue& argum
         return DoFtpOpen(arguments, ctx);
     if (name == "ftp_list")
         return DoFtpList(arguments, ctx);
-    if (name == "fs_copy" || name == "fs_move" || name == "fs_delete")
-        return DoNotImplemented(name, ctx);
+    if (name == "fs_copy" || name == "fs_move")
+        return DoFsCopyOrMove(name, arguments, ctx);
+    if (name == "fs_delete")
+        return DoFsDelete(arguments, ctx);
 
     // A tool in the catalogue but missing a handler branch is an internal wiring
     // error, not a client error, and must not masquerade as an unknown tool.

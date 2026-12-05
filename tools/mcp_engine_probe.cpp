@@ -38,6 +38,19 @@
 // or an undeclared argument — each of which must be rejected as -32602 before
 // dispatch (mcp-spec.md C.3.3, C.3.5), proving the catalogue schema is the
 // authoritative, enforced contract rather than documentation.
+//
+// T1.4 adds RunPathUnitChecks() and RunPathConfinementTable(): the first drives
+// NormalizeDiskPath/IsDiskPathAllowed directly — the canonical \\?\ form, drive-
+// letter casing, '.'/'..' resolution, and the stable rejection reason codes for
+// device, stream, relative, incomplete-UNC, root-escaping, 8.3, and illegal-
+// character forms — and confirms the predicate refuses a resolved junction/
+// symlink target that lands outside a root and honours ReadBeyondRoots. The
+// second runs an initialized session with a two-root allowlist and asserts the
+// dispatcher enforces confinement end to end — within/outside a drive root and a
+// UNC root, a '..' that escapes the root, device/stream/8.3/illegal forms, and
+// the destructive guards (fs_delete's allowDelete, and fs_copy/fs_move source and
+// target confinement) — proving the confinement boundary (mcp-spec.md C.6.3) is
+// enforced before any operation is dispatched, not merely documented.
 
 #include <cstdio>
 #include <string>
@@ -46,6 +59,7 @@
 #include "jsonrpc.h"
 #include "mcp_engine.h"
 #include "mcp_session.h"
+#include "path_kind.h"
 #include "tools.h"
 
 namespace
@@ -351,6 +365,31 @@ int ReplyErrorCode(const std::string& frame, const char* what)
     return code != nullptr ? static_cast<int>(code->AsInt()) : 0;
 }
 
+// Returns the stable tool-result `code` string of a reply frame. ErrorResult sets
+// it (accessDenied, notImplemented, a normalization reason, a guard code, ...); a
+// success result has no such member, so "" distinguishes a non-error tool result.
+// Keeps the T1.4 confinement table terse.
+std::string ToolResultCode(const std::string& frame, const char* what)
+{
+    mcp::JsonValue reply = ParseFrame(frame, what);
+    const mcp::JsonValue* result = Member(reply, "result");
+    const mcp::JsonValue* code = result != nullptr ? Member(*result, "code") : nullptr;
+    return (code != nullptr && code->IsString()) ? code->AsString() : std::string();
+}
+
+// Normalizes a disk path for a unit assertion, returning the canonical \\?\ form
+// or "" if the form would be rejected (the rejection cases are asserted
+// separately). Lets the allowlist checks below read a path through the same
+// normalization the dispatcher applies.
+std::string NormalizedOrEmpty(const std::string& raw)
+{
+    std::string out;
+    std::string reason;
+    if (!mcp::NormalizeDiskPath(raw, out, reason))
+        out.clear();
+    return out;
+}
+
 // Table-driven MCP lifecycle checks (mcp-spec.md C.3.2, T1.2). Every scenario
 // runs against a FRESH session so pre-initialize gating and version negotiation
 // start from a clean lifecycle state; the shared doubles are only reached once a
@@ -538,6 +577,174 @@ void RunToolSchemaTable(const mcp::McpEngineContext& context)
     }
 }
 
+// Direct lexical checks of the path-confinement primitives (mcp-spec.md C.3.4,
+// C.6.3, T1.4). NormalizeDiskPath is pure and performs no filesystem access, so
+// its canonical output and its stable rejection reason codes are asserted here
+// with no session; IsDiskPathAllowed is checked as the case-insensitive,
+// component-boundary predicate that T2.1 re-applies to a path whose real
+// 8.3/junction/symlink targets have been resolved.
+void RunPathUnitChecks()
+{
+    std::printf("\nPath normalization & confinement unit checks (T1.4)\n");
+
+    struct NormOk
+    {
+        const char* name;
+        std::string raw;
+        std::string expect; // canonical \\?\ form
+    };
+    std::vector<NormOk> okCases;
+    okCases.push_back({"drive path -> \\\\?\\ form", "C:\\work", "\\\\?\\C:\\work"});
+    okCases.push_back({"lower drive letter upper-cased", "c:\\work\\sub", "\\\\?\\C:\\work\\sub"});
+    okCases.push_back({"forward slashes folded", "C:/work/sub", "\\\\?\\C:\\work\\sub"});
+    okCases.push_back({"'.' segment dropped", "C:\\work\\.\\sub", "\\\\?\\C:\\work\\sub"});
+    okCases.push_back({"'..' resolved within the root", "C:\\work\\a\\..\\b", "\\\\?\\C:\\work\\b"});
+    okCases.push_back({"bare drive root keeps a separator", "C:\\", "\\\\?\\C:\\"});
+    okCases.push_back({"UNC share -> \\\\?\\UNC form", "\\\\server\\share\\dir", "\\\\?\\UNC\\server\\share\\dir"});
+    okCases.push_back({"UNC share root", "\\\\server\\share", "\\\\?\\UNC\\server\\share"});
+    for (size_t i = 0; i < okCases.size(); ++i)
+    {
+        const NormOk& c = okCases[i];
+        std::string out;
+        std::string reason;
+        bool ok = mcp::NormalizeDiskPath(c.raw, out, reason);
+        Check(ok && out == c.expect && reason.empty(), c.name);
+    }
+
+    struct NormBad
+    {
+        const char* name;
+        std::string raw;
+        const char* reason; // stable rejection code
+    };
+    std::vector<NormBad> badCases;
+    badCases.push_back({"device namespace rejected", "\\\\?\\C:\\work", "devicePath"});
+    badCases.push_back({"alternate data stream rejected", "C:\\work\\file.txt:secret", "streamPath"});
+    badCases.push_back({"drive-relative form rejected", "C:relative", "relativePath"});
+    badCases.push_back({"scheme-less relative form rejected", "work\\sub", "relativePath"});
+    badCases.push_back({"incomplete UNC rejected", "\\\\server", "incompleteUnc"});
+    badCases.push_back({"'..' above the drive root rejected", "C:\\..\\windows", "escapesRoot"});
+    badCases.push_back({"8.3 short-name component rejected", "C:\\work\\PROGRA~1", "shortName8dot3"});
+    badCases.push_back({"wildcard character rejected", "C:\\work\\a*b", "invalidChar"});
+    for (size_t i = 0; i < badCases.size(); ++i)
+    {
+        const NormBad& c = badCases[i];
+        std::string out;
+        std::string reason;
+        bool ok = mcp::NormalizeDiskPath(c.raw, out, reason);
+        Check(!ok && reason == c.reason, c.name);
+    }
+
+    // Allowlist predicate over two roots (a drive root and a UNC root): a write is
+    // always confined; a read is confined unless ReadBeyondRoots is set.
+    mcp::RootAllowlist roots = mcp::ParseRootAllowlist("C:\\work\n\\\\server\\share", false);
+    Check(roots.roots.size() == 2, "two roots parsed from the allowlist config");
+
+    Check(mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\work\\sub"), roots, mcp::PathAccess::Write),
+          "a write within a drive root is allowed");
+    Check(mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\work"), roots, mcp::PathAccess::Write),
+          "the root itself is allowed");
+    Check(!mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\work-other\\x"), roots, mcp::PathAccess::Write),
+          "a sibling sharing a name prefix is outside the root (component boundary)");
+    Check(!mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\other"), roots, mcp::PathAccess::Write),
+          "a write outside every root is refused");
+    Check(mcp::IsDiskPathAllowed(NormalizedOrEmpty("\\\\server\\share\\pub"), roots, mcp::PathAccess::Write),
+          "a write within a UNC root is allowed");
+    Check(!mcp::IsDiskPathAllowed(NormalizedOrEmpty("\\\\server\\other\\pub"), roots, mcp::PathAccess::Write),
+          "a different UNC share is outside the root");
+    Check(!mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\other"), roots, mcp::PathAccess::Read),
+          "a read outside every root is refused when ReadBeyondRoots is off");
+
+    mcp::RootAllowlist readBeyond = mcp::ParseRootAllowlist("C:\\work", true);
+    Check(mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\elsewhere"), readBeyond, mcp::PathAccess::Read),
+          "a read outside the roots is allowed when ReadBeyondRoots is on");
+    Check(!mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\elsewhere"), readBeyond, mcp::PathAccess::Write),
+          "a write outside the roots stays refused even with ReadBeyondRoots on");
+
+    // Junction/symlink confinement: T2.1 resolves a reparse point to its real
+    // target and re-applies this predicate. The lexical path "C:\\work\\link\\x"
+    // would pass, but the RESOLVED target the operation layer computes
+    // ("C:\\other\\x") must be refused — this predicate is exactly what catches
+    // that escape once the target is known, for both read and write.
+    Check(!mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\other\\x"), roots, mcp::PathAccess::Read) &&
+              !mcp::IsDiskPathAllowed(NormalizedOrEmpty("C:\\other\\x"), roots, mcp::PathAccess::Write),
+          "a resolved junction/symlink target outside the root is refused");
+}
+
+// Table-driven end-to-end path confinement (mcp-spec.md C.3.4, C.6.3, T1.4). On an
+// initialized session with a two-root allowlist (a drive root and a UNC root,
+// ReadBeyondRoots off), each tools/call must yield the expected stable tool-result
+// code: "" for an allowed disk read that reaches the backend, "notImplemented" for
+// an allowed write/transfer validated then deferred to a later phase,
+// "accessDenied" for a path outside the allowlist, the normalization reason for an
+// un-confinable form, "invalidPath" for a form classification screens out up
+// front, and the guard code for a missing destructive opt-in. This proves the
+// dispatcher enforces confinement and the guards BEFORE any operation runs.
+void RunPathConfinementTable(const mcp::McpEngineContext& base)
+{
+    std::printf("\nPath confinement & guard table (T1.4)\n");
+
+    // A dedicated two-root policy for this table (the main exchange's policy lists
+    // only C:\work); the backends and audit sink are reused from the base context.
+    mcp::RootAllowlist policy = mcp::ParseRootAllowlist("C:\\work\n\\\\server\\share", false);
+    mcp::McpEngineContext ctx = base;
+    ctx.policy = &policy;
+
+    mcp::McpSession session(ctx);
+    TransportDouble boot;
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+    session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
+
+    struct ConfineCase
+    {
+        const char* name;
+        std::string params;     // the tools/call "params" object body
+        const char* expectCode; // "" == a non-error tool result
+    };
+
+    std::vector<ConfineCase> cases;
+    // Disk reads: within a root reaches the backend; outside is refused.
+    cases.push_back({"read within a drive root", R"({"name":"fs_list","arguments":{"path":"C:\\work\\reports"}})", ""});
+    cases.push_back({"read outside every root", R"({"name":"fs_list","arguments":{"path":"C:\\secrets"}})", "accessDenied"});
+    cases.push_back({"read within a UNC root", R"({"name":"fs_list","arguments":{"path":"\\\\server\\share\\pub"}})", ""});
+    cases.push_back({"read outside the UNC share", R"({"name":"fs_list","arguments":{"path":"\\\\server\\other\\pub"}})", "accessDenied"});
+    // '..' cannot tunnel out of a root, but one that stays inside is fine.
+    cases.push_back({"'..' escaping the root is denied", R"({"name":"fs_list","arguments":{"path":"C:\\work\\..\\windows"}})", "accessDenied"});
+    cases.push_back({"'..' within the root is allowed", R"({"name":"fs_list","arguments":{"path":"C:\\work\\a\\..\\b"}})", ""});
+    cases.push_back({"'..' above the drive root is rejected", R"({"name":"fs_list","arguments":{"path":"C:\\..\\windows"}})", "escapesRoot"});
+    // Un-confinable forms surface their normalization reason (or classification's).
+    cases.push_back({"device namespace rejected", R"({"name":"fs_list","arguments":{"path":"\\\\?\\C:\\work"}})", "invalidPath"});
+    cases.push_back({"alternate data stream rejected", R"({"name":"fs_list","arguments":{"path":"C:\\work\\f.txt:ads"}})", "streamPath"});
+    cases.push_back({"8.3 short name rejected", R"({"name":"fs_list","arguments":{"path":"C:\\work\\PROGRA~1"}})", "shortName8dot3"});
+    cases.push_back({"wildcard character rejected", R"({"name":"fs_list","arguments":{"path":"C:\\work\\a*b"}})", "invalidChar"});
+    // fs_mkdir is a write: confined to the allowlist.
+    cases.push_back({"mkdir within a root is validated", R"({"name":"fs_mkdir","arguments":{"path":"C:\\work\\new"}})", ""});
+    cases.push_back({"mkdir outside a root is denied", R"({"name":"fs_mkdir","arguments":{"path":"C:\\elsewhere\\new"}})", "accessDenied"});
+    // fs_delete guard (D-07) then write confinement.
+    cases.push_back({"delete without the guard is refused", R"({"name":"fs_delete","arguments":{"path":"C:\\work\\x","allowDelete":false}})", "allowDeleteRequired"});
+    cases.push_back({"delete with the guard, within a root, is validated", R"({"name":"fs_delete","arguments":{"path":"C:\\work\\x","allowDelete":true}})", "notImplemented"});
+    cases.push_back({"delete with the guard, outside a root, is denied", R"({"name":"fs_delete","arguments":{"path":"C:\\elsewhere\\x","allowDelete":true}})", "accessDenied"});
+    // fs_copy / fs_move: both endpoints confined — a copy source is a read, a move
+    // source is a write, and both targets are writes.
+    cases.push_back({"copy within the roots is validated", R"({"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"}})", "notImplemented"});
+    cases.push_back({"copy target outside a root is denied", R"({"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\elsewhere\\b"}})", "accessDenied"});
+    cases.push_back({"copy source outside a root is denied (source is a read)", R"({"name":"fs_copy","arguments":{"source":"C:\\elsewhere\\a","target":"C:\\work\\b"}})", "accessDenied"});
+    cases.push_back({"move within the roots is validated", R"({"name":"fs_move","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"}})", "notImplemented"});
+    cases.push_back({"move target outside a root is denied", R"({"name":"fs_move","arguments":{"source":"C:\\work\\a","target":"C:\\elsewhere\\b"}})", "accessDenied"});
+
+    int id = 200;
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        const ConfineCase& c = cases[i];
+        TransportDouble t;
+        std::string frame = std::string(R"({"jsonrpc":"2.0","id":)") + std::to_string(id++) +
+                            R"(,"method":"tools/call","params":)" + c.params + "}";
+        session.Dispatch(frame, t);
+        Check(ToolResultCode(t.frames.back(), c.name) == c.expectCode, c.name);
+    }
+}
+
 } // namespace
 
 int main()
@@ -553,6 +760,11 @@ int main()
     context.fileOps = &fileOps;
     context.ftpOps = &ftpOps;
     context.audit = &audit;
+    // T1.4: wire a confinement policy so disk operations are checked against a
+    // configured allowlist. The main exchange lists C:\work, so allow exactly it;
+    // a null policy would be fail-closed and refuse that read.
+    mcp::RootAllowlist policy = mcp::ParseRootAllowlist("C:\\work", false);
+    context.policy = &policy;
 
     mcp::McpSession session(context);
 
@@ -792,6 +1004,12 @@ int main()
     // Table-driven tool-schema validation (T1.3): a valid and a schema-invalid
     // case per catalogue tool, asserting the -32602 before-dispatch contract.
     RunToolSchemaTable(context);
+
+    // Table-driven path confinement coverage (T1.4): the normalization and
+    // allowlist primitives directly, then confinement and the destructive guards
+    // enforced end to end through the dispatcher (mcp-spec.md C.3.4, C.6.3).
+    RunPathUnitChecks();
+    RunPathConfinementTable(context);
 
     std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "PASS" : "FAILED", g_failures,
                 g_failures == 1 ? "" : "s");

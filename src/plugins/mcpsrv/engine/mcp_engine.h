@@ -108,6 +108,11 @@ struct McpEngineContext
     IFileOps* fileOps = nullptr;
     IFtpOps* ftpOps = nullptr;
     IMcpAudit* audit = nullptr;
+    // Path-confinement policy (T1.4, mcp-spec.md C.6.3). Non-owning; the host sets
+    // it from configuration (T4.3), a test supplies a fixture. When null the engine
+    // treats confinement as fail-closed (an empty allowlist), so a mis-wired host
+    // can never leave disk operations unconfined.
+    const RootAllowlist* policy = nullptr;
 };
 
 // Dispatcher seam (host -> engine). The listener calls Dispatch for every frame

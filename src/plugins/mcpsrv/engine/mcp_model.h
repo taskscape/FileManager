@@ -57,6 +57,26 @@ struct OpFlags
     bool allowDelete = false;
 };
 
+// Whether a disk path is about to be read or written, so confinement can permit
+// reads more broadly than writes when the host opts in (mcp-spec.md C.6.3).
+enum class PathAccess
+{
+    Read,
+    Write,
+};
+
+// The configured path-confinement policy (mcp-spec.md C.6.3, C.7). `roots` are
+// disk roots already normalized to the engine's \\?\ form (ParseRootAllowlist
+// produces them). A disk write is refused unless it lies within one root; a disk
+// read is likewise confined unless `readBeyondRoots` is set. An empty `roots`
+// set is fail-closed: no write — and, unless readBeyondRoots, no read — is
+// permitted, so the server is inert until the host configures roots (D-06/D-07).
+struct RootAllowlist
+{
+    std::vector<std::string> roots;
+    bool readBeyondRoots = false;
+};
+
 // One entry in a directory listing. `kind` reuses PathKind so an ftp: listing
 // and a disk listing describe children uniformly. Times are ISO-8601 UTC
 // strings so the engine never carries a platform time type across the seam.

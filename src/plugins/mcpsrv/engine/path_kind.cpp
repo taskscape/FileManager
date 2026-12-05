@@ -16,6 +16,9 @@
 
 #include "path_kind.h"
 
+#include <string>
+#include <vector>
+
 namespace mcp
 {
 
@@ -50,6 +53,54 @@ bool IsAsciiLetter(char c)
 {
     unsigned char u = static_cast<unsigned char>(c);
     return (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z');
+}
+
+bool IsAsciiDigit(char c)
+{
+    unsigned char u = static_cast<unsigned char>(c);
+    return u >= '0' && u <= '9';
+}
+
+// Upper-cases an ASCII byte (drive-letter canonicalization) without ever
+// observing a negative `char`, so /J and the console test agree byte-for-byte.
+char UpperAscii(char c)
+{
+    unsigned char u = static_cast<unsigned char>(c);
+    if (u >= 'a' && u <= 'z')
+        u = static_cast<unsigned char>(u - 'a' + 'A');
+    return static_cast<char>(u);
+}
+
+// Case-folds a whole string to lower ASCII for case-insensitive path comparison;
+// Windows file systems are case-insensitive, so confinement must be too.
+std::string LowerAsciiString(const std::string& s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i)
+        out.push_back(LowerAscii(s[i]));
+    return out;
+}
+
+// Rejects a single normalized path component that carries a wildcard or a
+// character Win32 forbids in a name (control bytes, <>"|?*), or that is an 8.3
+// short name ('~' immediately before a digit) the lexical engine cannot expand
+// to its long form (mcp-spec.md C.6.3). Returns a stable reason code, or nullptr
+// when the component is clean. The ':' and '\\'/'/'/'.' forms are handled by the
+// caller before a component ever reaches here.
+const char* RejectComponent(const std::string& component)
+{
+    for (size_t i = 0; i < component.size(); ++i)
+    {
+        unsigned char u = static_cast<unsigned char>(component[i]);
+        if (u < 0x20)
+            return "invalidChar";
+        if (u == '<' || u == '>' || u == '"' || u == '|' || u == '?' || u == '*')
+            return "invalidChar";
+        if (u == '~' && i + 1 < component.size() && IsAsciiDigit(component[i + 1]))
+            return "shortName8dot3";
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -148,6 +199,195 @@ std::string RedactSecretsForAudit(const std::string& detail)
         i = authEnd;
     }
     return out;
+}
+
+bool NormalizeDiskPath(const std::string& raw, std::string& out, std::string& reason)
+{
+    out.clear();
+    reason.clear();
+
+    // Fold forward slashes so the rest of the routine reasons about one separator.
+    std::string path;
+    path.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i)
+        path.push_back(raw[i] == '/' ? '\\' : raw[i]);
+
+    // Reject the Win32 device namespace outright (\\.\ or \\?\): a client must not
+    // smuggle in a path that bypasses normalization (mcp-spec.md C.3.4).
+    // ClassifyPathKind already screens these off the Disk route; re-check so a
+    // direct caller cannot slip one past confinement.
+    if (path.size() >= 4 && path[0] == '\\' && path[1] == '\\' &&
+        (path[2] == '.' || path[2] == '?') && path[3] == '\\')
+    {
+        reason = "devicePath";
+        return false;
+    }
+
+    const bool isUnc = path.size() >= 3 && path[0] == '\\' && path[1] == '\\' && path[2] != '\\';
+
+    std::string prefix;   // fixed, non-collapsible head: "\\?\C:" or "\\?\UNC\server\share"
+    size_t restStart = 0; // index where the collapsible component list begins
+    if (isUnc)
+    {
+        // Parse \\server\share; both are mandatory. A ':' anywhere in a UNC path is
+        // an alternate data stream or a stray drive colon — neither is valid here.
+        if (path.find(':') != std::string::npos)
+        {
+            reason = "streamPath";
+            return false;
+        }
+        const size_t serverStart = 2;
+        const size_t serverEnd = path.find('\\', serverStart);
+        if (serverEnd == std::string::npos || serverEnd == serverStart)
+        {
+            reason = "incompleteUnc";
+            return false;
+        }
+        const size_t shareStart = serverEnd + 1;
+        const size_t shareEnd = path.find('\\', shareStart);
+        const std::string server = path.substr(serverStart, serverEnd - serverStart);
+        const std::string share = (shareEnd == std::string::npos)
+                                      ? path.substr(shareStart)
+                                      : path.substr(shareStart, shareEnd - shareStart);
+        if (share.empty())
+        {
+            reason = "incompleteUnc";
+            return false;
+        }
+        prefix = "\\\\?\\UNC\\" + server + "\\" + share;
+        restStart = (shareEnd == std::string::npos) ? path.size() : shareEnd + 1;
+    }
+    else
+    {
+        // Drive-absolute: X:\... . A bare drive, relative, or scheme-less form is
+        // rejected (mcp-spec.md C.3.4). The only legal ':' is the drive colon at
+        // index 1; a further ':' is an alternate data stream.
+        if (!(path.size() >= 3 && IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\'))
+        {
+            reason = "relativePath";
+            return false;
+        }
+        if (path.find(':', 2) != std::string::npos)
+        {
+            reason = "streamPath";
+            return false;
+        }
+        prefix = std::string("\\\\?\\") + UpperAscii(path[0]) + ":";
+        restStart = 3;
+    }
+
+    // Split the remainder on '\' and resolve '.'/'..' lexically, rejecting any
+    // component the confinement boundary cannot admit.
+    std::vector<std::string> components;
+    size_t i = restStart;
+    while (true)
+    {
+        const size_t sep = path.find('\\', i);
+        const size_t end = (sep == std::string::npos) ? path.size() : sep;
+        const std::string component = path.substr(i, end - i);
+        if (!component.empty() && component != ".")
+        {
+            if (component == "..")
+            {
+                if (components.empty())
+                {
+                    reason = "escapesRoot"; // '..' would climb above the drive/share root
+                    return false;
+                }
+                components.pop_back();
+            }
+            else
+            {
+                const char* bad = RejectComponent(component);
+                if (bad != nullptr)
+                {
+                    reason = bad;
+                    return false;
+                }
+                components.push_back(component);
+            }
+        }
+        if (sep == std::string::npos)
+            break;
+        i = sep + 1;
+    }
+
+    // Reassemble. The bare drive root keeps a trailing separator so it reads as a
+    // path ("\\?\C:\"); deeper paths and every UNC path carry none.
+    out = prefix;
+    for (size_t c = 0; c < components.size(); ++c)
+    {
+        out.push_back('\\');
+        out += components[c];
+    }
+    if (components.empty() && !isUnc)
+        out.push_back('\\');
+    return true;
+}
+
+RootAllowlist ParseRootAllowlist(const std::string& config, bool readBeyondRoots)
+{
+    RootAllowlist allow;
+    allow.readBeyondRoots = readBeyondRoots;
+
+    size_t i = 0;
+    while (i < config.size())
+    {
+        // Tokens are separated by newline, carriage return, or ';'.
+        size_t end = i;
+        while (end < config.size() && config[end] != '\n' && config[end] != '\r' && config[end] != ';')
+            ++end;
+        std::string token = config.substr(i, end - i);
+
+        // Trim leading/trailing ASCII spaces and tabs.
+        size_t b = 0;
+        while (b < token.size() && (token[b] == ' ' || token[b] == '\t'))
+            ++b;
+        size_t e = token.size();
+        while (e > b && (token[e - 1] == ' ' || token[e - 1] == '\t'))
+            --e;
+        token = token.substr(b, e - b);
+
+        if (!token.empty() && ClassifyPathKind(token) == PathKind::Disk)
+        {
+            std::string norm;
+            std::string reason;
+            if (NormalizeDiskPath(token, norm, reason))
+                allow.roots.push_back(norm); // a root that will not normalize is dropped
+        }
+        i = (end < config.size()) ? end + 1 : end;
+    }
+    return allow;
+}
+
+bool IsDiskPathAllowed(const std::string& normalizedPath, const RootAllowlist& allowlist,
+                       PathAccess access)
+{
+    // A read outside the allowlist is permitted only when the host opted in; a
+    // write is always confined (mcp-spec.md C.6.3).
+    if (access == PathAccess::Read && allowlist.readBeyondRoots)
+        return true;
+
+    // Compare case-insensitively and without a trailing separator, so a root and
+    // its own path match and a match lands only on a component boundary.
+    std::string path = LowerAsciiString(normalizedPath);
+    if (!path.empty() && path.back() == '\\')
+        path.pop_back();
+
+    for (size_t r = 0; r < allowlist.roots.size(); ++r)
+    {
+        std::string root = LowerAsciiString(allowlist.roots[r]);
+        if (!root.empty() && root.back() == '\\')
+            root.pop_back();
+        if (root.empty())
+            continue;
+        if (path == root)
+            return true;
+        if (path.size() > root.size() && path.compare(0, root.size(), root) == 0 &&
+            path[root.size()] == '\\')
+            return true;
+    }
+    return false;
 }
 
 } // namespace mcp
