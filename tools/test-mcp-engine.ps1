@@ -55,7 +55,7 @@ New-Item -ItemType Directory -Path $temporaryDirectory | Out-Null
 try {
     # Only the host-independent engine translation units; no SDK, no WinLib, no sockets.
     $sourceFiles = @(
-        'jsonrpc.cpp', 'mcp_session.cpp', 'tools.cpp', 'path_kind.cpp'
+        'jsonrpc.cpp', 'mcp_session.cpp', 'tools.cpp', 'path_kind.cpp', 'progress.cpp'
     ) | ForEach-Object { '"' + (Join-Path $engineDirectory $_) + '"' }
 
     # The second pass adds /J (char unsigned) to match the plug-in build; the

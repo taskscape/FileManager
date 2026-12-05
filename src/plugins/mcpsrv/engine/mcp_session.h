@@ -35,6 +35,7 @@
 
 #include "jsonrpc.h"
 #include "mcp_engine.h"
+#include "progress.h"
 
 namespace mcp
 {
@@ -67,6 +68,12 @@ public:
 private:
     void HandleInitialize(const JsonRpcRequest& request, IMcpTransport& transport);
     void HandleToolsCall(const JsonRpcRequest& request, IMcpTransport& transport);
+
+    // In-flight ids a client has asked to cancel (notifications/cancelled). An
+    // operation worker reads it through the EngineProgress this session builds
+    // per tools/call; it outlives any one call so a cancel that races ahead of
+    // its operation is still observed (T2.2, C.5.3).
+    CancellationRegistry cancels_;
 
     McpEngineContext context_;
     bool initialized_ = false;

@@ -16,12 +16,13 @@
 // T1.3 scope: the catalogue is the single authoritative registry — tools/list
 // and the tools/call argument validator read the same schemas — and every
 // tools/call is schema-validated before dispatch (unknown tool -> -32601,
-// schema-invalid arguments -> -32602, C.3.5). Only the non-progress tools are
-// wired to the seams (fs_list, fs_stat, fs_mkdir, ftp_list_bookmarks, ftp_open,
-// ftp_list); the progress-bearing transfer and delete tools are still validated
-// but return a tool-level `notImplemented` result. TODO(T2.1): wire
-// fs_copy/fs_move/fs_delete to IFileOps with progress. TODO(T3.2): wire the
-// ftp transfer/delete tools to IFtpOps.
+// schema-invalid arguments -> -32602, C.3.5). T2.2 wires the disk
+// fs_copy/fs_move/fs_delete tools to IFileOps with progress and cooperative
+// cancellation (the engine passes an IMcpProgress whose Report forwards a
+// notifications/progress frame and whose StopRequested reports a server stop or
+// client cancel). A copy/move with an ftp: endpoint still returns a tool-level
+// `notImplemented` result. TODO(T3.2/T3.3): wire the ftp transfer/delete tools
+// and disk<->ftp transfers to IFtpOps.
 //
 // Engine invariant (mcp-spec.md T0.2): standard library only, and no dependence
 // on `char` signedness.
@@ -54,8 +55,10 @@ struct ToolCallOutcome
 };
 
 // Dispatches one `tools/call`. `name` is the tool, `arguments` its argument
-// object (Null when omitted), `ctx` supplies the operation backends and audit.
+// object (Null when omitted), `ctx` supplies the operation backends and audit,
+// and `progress` is the per-call progress/cancellation sink the long operations
+// report through (T2.2). A tool with no long operation simply ignores it.
 ToolCallOutcome DispatchToolCall(const std::string& name, const JsonValue& arguments,
-                                 McpEngineContext& ctx);
+                                 McpEngineContext& ctx, IMcpProgress& progress);
 
 } // namespace mcp

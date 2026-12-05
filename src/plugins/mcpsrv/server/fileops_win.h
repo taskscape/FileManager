@@ -22,6 +22,12 @@
 // directory reparse point: the reparse point itself is removed, never the
 // contents of its target (there is no client flag to opt into crossing).
 //
+// Copy/move/delete report progress and poll for a cooperative stop through the
+// IMcpProgress the engine passes (T2.2). A copy is published atomically — written
+// to a temp sibling, then renamed into place — and a directory copy this layer
+// created is removed on failure, so a cancelled or failed copy never leaves a
+// partial under the final name (mcp-spec.md C.6.5).
+//
 // Host-facing but SDK-free on purpose: it needs only <windows.h> and the
 // host-independent engine headers, so the exact same source compiles into the
 // T2.1 probe harness (tools/mcp_fileops_probe.cpp) against a real temp file

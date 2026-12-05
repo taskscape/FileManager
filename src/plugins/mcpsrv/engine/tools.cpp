@@ -652,22 +652,22 @@ ToolCallOutcome DoFtpList(const JsonValue& args, McpEngineContext& ctx)
     return Ok(SuccessResult("listed " + std::to_string(r.entries.size()) + " entries", structured));
 }
 
-// A tool whose seam call carries IMcpProgress is not wired yet. It still appears
-// in the catalogue so a client sees the full surface, and its arguments are
-// still schema-validated (T1.3) before this runs — so a client learns a missing
-// guard or a bad path is invalid now, not only once the op lands. TODO(T2.1)/
-// TODO(T3.2): implement against IFileOps/IFtpOps with progress.
+// A copy/move whose endpoint is an ftp: path is not wired yet (disk<->ftp
+// transfer lands in T3.3). The tool still appears in the catalogue and its
+// arguments are still schema-validated and confined (T1.3/T1.4) before this
+// runs, so a client learns a missing guard or a bad path now. TODO(T3.3):
+// implement disk<->ftp transfers against IFtpOps with progress.
 ToolCallOutcome DoNotImplemented(const std::string& tool, McpEngineContext& ctx)
 {
     Audit(ctx, tool, "notImplemented", "");
-    return Ok(ErrorResult("notImplemented", tool + " lands in a later phase (T2.x/T3.x)"));
+    return Ok(ErrorResult("notImplemented", tool + " lands in a later phase (T3.x)"));
 }
 
-// fs_delete: T1.4 request validation; the removal itself lands in T2.1. Enforces
-// the allowDelete guard (D-07) and, for a disk path, normalization + write
-// confinement, before deferring the operation. The recursive/reparse guards are
-// enforced at operation time where the filesystem is known (T2.1).
-ToolCallOutcome DoFsDelete(const JsonValue& args, McpEngineContext& ctx)
+// fs_delete: enforces the allowDelete guard (D-07) and, for a disk path,
+// normalization + write confinement (T1.4), then performs the removal through
+// IFileOps with cooperative cancellation (T2.2). The recursive/reparse guards
+// are enforced inside the backend where the filesystem is known.
+ToolCallOutcome DoFsDelete(const JsonValue& args, McpEngineContext& ctx, IMcpProgress& progress)
 {
     OpFlags flags = ReadOpFlags(args);
     if (!flags.allowDelete)
@@ -688,17 +688,32 @@ ToolCallOutcome DoFsDelete(const JsonValue& args, McpEngineContext& ctx)
     ToolCallOutcome denied;
     if (!ResolveDiskPath(ctx, "fs_delete", path, PathAccess::Write, spec, denied))
         return denied;
-    return DoNotImplemented("fs_delete", ctx);
+    if (ctx.fileOps == nullptr)
+        return Ok(ErrorResult("unavailable", "file operations backend is not available"));
+    OpResult r = ctx.fileOps->Delete(spec, flags, progress);
+    if (!r.ok)
+    {
+        Audit(ctx, "fs_delete", "error", r.errorCode);
+        return Ok(ErrorResult(r.errorCode.empty() ? "ioError" : r.errorCode,
+                              r.message.empty() ? "delete failed" : r.message));
+    }
+    JsonValue structured = JsonValue::Object();
+    structured.Set("deleted", JsonValue::Bool(r.flag));
+    Audit(ctx, "fs_delete", "ok", path);
+    return Ok(SuccessResult("deleted", structured));
 }
 
-// fs_copy / fs_move: T1.4 request validation; the transfer itself lands in
-// T2.1/T3.3. Classifies both endpoints and confines any disk endpoint — a copy
-// source is a read, a move source is removed (a write), and both targets are
-// writes (mcp-spec.md C.6.3). The overwrite guard depends on target existence,
-// so it is enforced at operation time (T2.1).
-ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, McpEngineContext& ctx)
+// fs_copy / fs_move: classifies both endpoints and confines any disk endpoint —
+// a copy source is a read, a move source is removed (a write), and both targets
+// are writes (mcp-spec.md C.6.3) — then performs a disk<->disk transfer through
+// IFileOps with progress and cooperative cancellation (T2.2). The overwrite and
+// reparse guards are enforced inside the backend where target existence and the
+// filesystem are known. A copy/move with an ftp: endpoint defers to T3.3.
+ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, McpEngineContext& ctx,
+                               IMcpProgress& progress)
 {
     const bool isMove = (tool == "fs_move");
+    const OpFlags flags = ReadOpFlags(args);
     const std::string& source = ArgString(args, "source");
     const std::string& target = ArgString(args, "target");
     PathSpec srcSpec = MakePathSpec(source);
@@ -723,7 +738,33 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
     if (dstSpec.kind == PathKind::Disk &&
         !ResolveDiskPath(ctx, tool.c_str(), target, PathAccess::Write, dstSpec, denied))
         return denied;
-    return DoNotImplemented(tool, ctx);
+
+    // Disk<->ftp transfer is T3.3; only disk<->disk is wired here.
+    if (srcSpec.kind == PathKind::Ftp || dstSpec.kind == PathKind::Ftp)
+        return DoNotImplemented(tool, ctx);
+    if (ctx.fileOps == nullptr)
+        return Ok(ErrorResult("unavailable", "file operations backend is not available"));
+
+    OpResult r = isMove ? ctx.fileOps->Move(srcSpec, dstSpec, flags, progress)
+                        : ctx.fileOps->Copy(srcSpec, dstSpec, flags, progress);
+    if (!r.ok)
+    {
+        Audit(ctx, tool, "error", r.errorCode);
+        return Ok(ErrorResult(r.errorCode.empty() ? "ioError" : r.errorCode,
+                              r.message.empty() ? "operation failed" : r.message));
+    }
+    JsonValue structured = JsonValue::Object();
+    if (isMove)
+    {
+        structured.Set("moved", JsonValue::Bool(r.flag));
+    }
+    else
+    {
+        structured.Set("bytesCopied", JsonValue::Int(static_cast<long long>(r.bytes)));
+        structured.Set("verified", JsonValue::Bool(r.flag));
+    }
+    Audit(ctx, tool, "ok", source + " -> " + target);
+    return Ok(SuccessResult(isMove ? "moved" : "copied", structured));
 }
 
 } // namespace
@@ -742,7 +783,7 @@ JsonValue BuildToolsListResult()
 }
 
 ToolCallOutcome DispatchToolCall(const std::string& name, const JsonValue& arguments,
-                                 McpEngineContext& ctx)
+                                 McpEngineContext& ctx, IMcpProgress& progress)
 {
     // The catalogue is the registry (T1.3): an unknown tool is a transport-level
     // -32601, and a known tool's arguments are validated against its advertised
@@ -769,9 +810,9 @@ ToolCallOutcome DispatchToolCall(const std::string& name, const JsonValue& argum
     if (name == "ftp_list")
         return DoFtpList(arguments, ctx);
     if (name == "fs_copy" || name == "fs_move")
-        return DoFsCopyOrMove(name, arguments, ctx);
+        return DoFsCopyOrMove(name, arguments, ctx, progress);
     if (name == "fs_delete")
-        return DoFsDelete(arguments, ctx);
+        return DoFsDelete(arguments, ctx, progress);
 
     // A tool in the catalogue but missing a handler branch is an internal wiring
     // error, not a client error, and must not masquerade as an unknown tool.

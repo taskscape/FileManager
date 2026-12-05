@@ -51,8 +51,16 @@
 // the destructive guards (fs_delete's allowDelete, and fs_copy/fs_move source and
 // target confinement) — proving the confinement boundary (mcp-spec.md C.6.3) is
 // enforced before any operation is dispatched, not merely documented.
+//
+// T2.2 adds RunProgressCancelTable(): the disk ops are now wired to IFileOps, so
+// a confinement-passing fs_copy reaches the backend; the probe drives one that
+// reports progress and polls for a stop, and asserts progress notifications are
+// emitted only when the client opts in with a _meta.progressToken (and echo it),
+// and that both a server stop and a client notifications/cancelled abort the
+// in-flight operation with the stable "cancelled" tool result (mcp-spec.md C.5.3).
 
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -139,19 +147,32 @@ public:
         r.attrs = 0x20;
         return r;
     }
+    // T2.2 wired fs_copy/fs_move/fs_delete to IFileOps, so a confinement-passing
+    // disk op now reaches here and must get a definite result; return success so
+    // the confinement table sees an allowed op reach the backend ("" tool code).
     mcp::OpResult Copy(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
                        mcp::IMcpProgress&) override
     {
-        return mcp::OpResult{};
+        mcp::OpResult r;
+        r.ok = true;
+        r.bytes = 11;
+        r.flag = true; // verified
+        return r;
     }
     mcp::OpResult Move(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
                        mcp::IMcpProgress&) override
     {
-        return mcp::OpResult{};
+        mcp::OpResult r;
+        r.ok = true;
+        r.flag = true; // moved
+        return r;
     }
     mcp::OpResult Delete(const mcp::PathSpec&, const mcp::OpFlags&, mcp::IMcpProgress&) override
     {
-        return mcp::OpResult{};
+        mcp::OpResult r;
+        r.ok = true;
+        r.flag = true; // deleted
+        return r;
     }
     mcp::OpResult MakeDir(const mcp::PathSpec&) override
     {
@@ -218,6 +239,93 @@ public:
     {
         return mcp::OpResult{};
     }
+};
+
+// A disk backend whose Copy drives IMcpProgress the way a real long operation
+// does: it reports progress in steps and polls StopRequested between them,
+// returning a "cancelled" OpResult the moment a stop is seen (T2.2). The
+// afterFirstReport hook lets a test inject an out-of-band client cancel
+// (a notifications/cancelled frame) between the first and second step, modelling
+// the real host where that frame arrives on another thread mid-operation.
+class CancelAwareFileOps : public mcp::IFileOps
+{
+public:
+    mcp::ListResult List(const mcp::PathSpec&) override
+    {
+        mcp::ListResult r;
+        r.ok = true;
+        return r;
+    }
+    mcp::StatResult Stat(const mcp::PathSpec&) override
+    {
+        mcp::StatResult r;
+        r.ok = true;
+        r.exists = true;
+        return r;
+    }
+    mcp::OpResult Copy(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
+                       mcp::IMcpProgress& progress) override
+    {
+        ++copyCalls;
+        const std::wstring item = L"\\\\?\\C:\\work\\a";
+        progress.Report(0, 100, item);
+        if (progress.StopRequested())
+            return Cancelled();
+        if (afterFirstReport)
+            afterFirstReport();
+        progress.Report(50, 100, item);
+        if (progress.StopRequested())
+            return Cancelled();
+        progress.Report(100, 100, item);
+        if (progress.StopRequested())
+            return Cancelled();
+        mcp::OpResult r;
+        r.ok = true;
+        r.bytes = 100;
+        r.flag = true; // verified
+        return r;
+    }
+    mcp::OpResult Move(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
+                       mcp::IMcpProgress&) override
+    {
+        mcp::OpResult r;
+        r.ok = true;
+        r.flag = true;
+        return r;
+    }
+    mcp::OpResult Delete(const mcp::PathSpec&, const mcp::OpFlags&, mcp::IMcpProgress&) override
+    {
+        mcp::OpResult r;
+        r.ok = true;
+        r.flag = true;
+        return r;
+    }
+    mcp::OpResult MakeDir(const mcp::PathSpec&) override
+    {
+        mcp::OpResult r;
+        r.ok = true;
+        r.flag = true;
+        return r;
+    }
+
+    std::function<void()> afterFirstReport;
+    int copyCalls = 0;
+
+private:
+    static mcp::OpResult Cancelled()
+    {
+        mcp::OpResult r;
+        r.errorCode = "cancelled";
+        return r;
+    }
+};
+
+// A transport whose StopRequested is always true, modelling a server Stop or a
+// closed connection: the operation must abort cooperatively (T2.2).
+class StoppingTransport : public TransportDouble
+{
+public:
+    bool StopRequested() override { return true; }
 };
 
 // Parses a frame the engine produced; fails the probe if it will not decode.
@@ -723,14 +831,15 @@ void RunPathConfinementTable(const mcp::McpEngineContext& base)
     cases.push_back({"mkdir outside a root is denied", R"({"name":"fs_mkdir","arguments":{"path":"C:\\elsewhere\\new"}})", "accessDenied"});
     // fs_delete guard (D-07) then write confinement.
     cases.push_back({"delete without the guard is refused", R"({"name":"fs_delete","arguments":{"path":"C:\\work\\x","allowDelete":false}})", "allowDeleteRequired"});
-    cases.push_back({"delete with the guard, within a root, is validated", R"({"name":"fs_delete","arguments":{"path":"C:\\work\\x","allowDelete":true}})", "notImplemented"});
+    cases.push_back({"delete with the guard, within a root, reaches the backend", R"({"name":"fs_delete","arguments":{"path":"C:\\work\\x","allowDelete":true}})", ""});
     cases.push_back({"delete with the guard, outside a root, is denied", R"({"name":"fs_delete","arguments":{"path":"C:\\elsewhere\\x","allowDelete":true}})", "accessDenied"});
     // fs_copy / fs_move: both endpoints confined — a copy source is a read, a move
-    // source is a write, and both targets are writes.
-    cases.push_back({"copy within the roots is validated", R"({"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"}})", "notImplemented"});
+    // source is a write, and both targets are writes. T2.2 wires the disk op, so a
+    // confinement-passing call now reaches the backend (a "" success tool result).
+    cases.push_back({"copy within the roots reaches the backend", R"({"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"}})", ""});
     cases.push_back({"copy target outside a root is denied", R"({"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\elsewhere\\b"}})", "accessDenied"});
     cases.push_back({"copy source outside a root is denied (source is a read)", R"({"name":"fs_copy","arguments":{"source":"C:\\elsewhere\\a","target":"C:\\work\\b"}})", "accessDenied"});
-    cases.push_back({"move within the roots is validated", R"({"name":"fs_move","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"}})", "notImplemented"});
+    cases.push_back({"move within the roots reaches the backend", R"({"name":"fs_move","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"}})", ""});
     cases.push_back({"move target outside a root is denied", R"({"name":"fs_move","arguments":{"source":"C:\\work\\a","target":"C:\\elsewhere\\b"}})", "accessDenied"});
 
     int id = 200;
@@ -742,6 +851,115 @@ void RunPathConfinementTable(const mcp::McpEngineContext& base)
                             R"(,"method":"tools/call","params":)" + c.params + "}";
         session.Dispatch(frame, t);
         Check(ToolResultCode(t.frames.back(), c.name) == c.expectCode, c.name);
+    }
+}
+
+// Progress reporting and cooperative cancellation (mcp-spec.md T2.2). Drives a
+// backend that reports progress and polls for a stop, and asserts: a tools/call
+// with a _meta.progressToken emits notifications/progress frames echoing that
+// token (and a numeric progress) before its result; a call WITHOUT a token emits
+// none (progress is opt-in); a server stop (transport.StopRequested) aborts the
+// op cooperatively; and a client notifications/cancelled delivered mid-operation
+// does too — both surfacing the stable "cancelled" tool result.
+void RunProgressCancelTable(const mcp::McpEngineContext& base)
+{
+    std::printf("\nProgress & cancellation table (T2.2)\n");
+
+    mcp::RootAllowlist policy = mcp::ParseRootAllowlist("C:\\work", false);
+    CancelAwareFileOps fileOps;
+    mcp::McpEngineContext ctx = base;
+    ctx.fileOps = &fileOps;
+    ctx.policy = &policy;
+
+    // Counts the notifications/progress frames in a capture (ignoring the single
+    // final result frame) and verifies each echoes the expected token and a
+    // numeric progress; sets tokensOk false if any frame deviates.
+    auto scanProgress = [](const TransportDouble& t, const char* expectToken, bool& tokensOk) -> int {
+        int n = 0;
+        tokensOk = true;
+        for (size_t i = 0; i < t.frames.size(); ++i)
+        {
+            mcp::JsonValue f = ParseFrame(t.frames[i], "progress scan");
+            const mcp::JsonValue* method = Member(f, "method");
+            if (method == nullptr || !method->IsString() || method->AsString() != "notifications/progress")
+                continue;
+            ++n;
+            const mcp::JsonValue* params = Member(f, "params");
+            const mcp::JsonValue* token = params != nullptr ? Member(*params, "progressToken") : nullptr;
+            const mcp::JsonValue* prog = params != nullptr ? Member(*params, "progress") : nullptr;
+            if (token == nullptr || !token->IsString() || token->AsString() != expectToken ||
+                prog == nullptr || !prog->IsNumber())
+                tokensOk = false;
+        }
+        return n;
+    };
+
+    mcp::McpSession session(ctx);
+    TransportDouble boot;
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+    session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
+
+    // 1) A progressToken yields progress notifications that echo it, then a
+    //    successful result carrying the backend's copied-byte count.
+    {
+        TransportDouble t;
+        session.Dispatch(
+            R"({"jsonrpc":"2.0","id":501,"method":"tools/call","params":{"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"},"_meta":{"progressToken":"tok-1"}}})",
+            t);
+        bool tokensOk = false;
+        int n = scanProgress(t, "tok-1", tokensOk);
+        Check(n >= 1, "a progressToken yields at least one notifications/progress frame");
+        Check(tokensOk, "every progress frame echoes the client's token and a numeric progress");
+        Check(ToolResultCode(t.frames.back(), "copy with progress") == "",
+              "the copy completes with a success tool result");
+        mcp::JsonValue reply = ParseFrame(t.frames.back(), "copy result");
+        const mcp::JsonValue* result = Member(reply, "result");
+        const mcp::JsonValue* sc = result != nullptr ? Member(*result, "structuredContent") : nullptr;
+        const mcp::JsonValue* bytes = sc != nullptr ? Member(*sc, "bytesCopied") : nullptr;
+        Check(bytes != nullptr && bytes->AsInt() == 100, "the result reports bytesCopied from the backend");
+    }
+
+    // 2) No progressToken: the op still runs, but no progress notification is
+    //    emitted (progress is opt-in via _meta.progressToken).
+    {
+        TransportDouble t;
+        session.Dispatch(
+            R"({"jsonrpc":"2.0","id":502,"method":"tools/call","params":{"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"}}})",
+            t);
+        bool tokensOk = false;
+        int n = scanProgress(t, "", tokensOk);
+        Check(n == 0, "no progressToken means no progress notifications");
+        Check(ToolResultCode(t.frames.back(), "copy without token") == "",
+              "the copy still completes successfully without a token");
+    }
+
+    // 3) A server stop (transport.StopRequested) aborts the op -> "cancelled".
+    {
+        StoppingTransport t;
+        session.Dispatch(
+            R"({"jsonrpc":"2.0","id":503,"method":"tools/call","params":{"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"},"_meta":{"progressToken":"tok-3"}}})",
+            t);
+        Check(ToolResultCode(t.frames.back(), "server stop") == "cancelled",
+              "a server stop cancels the in-flight copy");
+    }
+
+    // 4) A client notifications/cancelled, delivered mid-operation (modelled by
+    //    the backend's hook dispatching it into the same session before the
+    //    second step), aborts the op -> "cancelled".
+    {
+        TransportDouble t;
+        fileOps.afterFirstReport = [&session]() {
+            TransportDouble cancelT;
+            session.Dispatch(
+                R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":504}})", cancelT);
+        };
+        session.Dispatch(
+            R"({"jsonrpc":"2.0","id":504,"method":"tools/call","params":{"name":"fs_copy","arguments":{"source":"C:\\work\\a","target":"C:\\work\\b"},"_meta":{"progressToken":"tok-4"}}})",
+            t);
+        fileOps.afterFirstReport = nullptr;
+        Check(ToolResultCode(t.frames.back(), "client cancel") == "cancelled",
+              "a client notifications/cancelled aborts the in-flight copy");
     }
 }
 
@@ -1010,6 +1228,11 @@ int main()
     // enforced end to end through the dispatcher (mcp-spec.md C.3.4, C.6.3).
     RunPathUnitChecks();
     RunPathConfinementTable(context);
+
+    // Table-driven progress + cancellation coverage (T2.2): progress
+    // notifications gated on an opt-in token, and a server stop and a client
+    // cancel both aborting an in-flight operation (mcp-spec.md C.5.3).
+    RunProgressCancelTable(context);
 
     std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "PASS" : "FAILED", g_failures,
                 g_failures == 1 ? "" : "s");

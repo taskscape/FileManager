@@ -64,13 +64,23 @@ void McpSession::Dispatch(const std::string& requestFrame, IMcpTransport& transp
     const std::string& method = request.method;
 
     // Notifications (no id) are never answered. `initialized` completes the
-    // handshake; any other notification is accepted and ignored per JSON-RPC.
-    // TODO(T2.x): act on notifications/cancelled once long-running operations
-    // exist to cancel.
+    // handshake; `cancelled` marks its target request so an in-flight operation
+    // aborts cooperatively (T2.2); any other notification is accepted and ignored.
     if (!request.hasId)
     {
         if (method == "notifications/initialized" || method == "initialized")
             initialized_ = true;
+        else if (method == "notifications/cancelled" || method == "cancelled")
+        {
+            // The target is params.requestId (MCP). Keyed on its serialized JSON
+            // form so a string or numeric id matches the in-flight tools/call id
+            // exactly. The operation's EngineProgress::StopRequested() observes
+            // this and unwinds; a cancel that arrives before (or without) a
+            // matching operation is simply remembered and later ignored.
+            const JsonValue* requestId = request.params.IsObject() ? request.params.Find("requestId") : nullptr;
+            if (requestId != nullptr && !requestId->IsNull())
+                cancels_.RequestCancel(requestId->Serialize());
+        }
         return;
     }
 
@@ -188,7 +198,25 @@ void McpSession::HandleToolsCall(const JsonRpcRequest& request, IMcpTransport& t
     if (args != nullptr && !args->IsNull())
         arguments = *args;
 
-    ToolCallOutcome outcome = DispatchToolCall(name->AsString(), arguments, context_);
+    // Progress is opt-in (MCP): a client that wants notifications passes
+    // params._meta.progressToken, which the engine echoes on each
+    // notifications/progress. Absent, EngineProgress emits nothing but still
+    // reports cancellation (T2.2). The cancellation key is this request's id.
+    JsonValue progressToken; // Null unless the client supplied one
+    const JsonValue* meta = params.Find("_meta");
+    if (meta != nullptr && meta->IsObject())
+    {
+        const JsonValue* token = meta->Find("progressToken");
+        if (token != nullptr && !token->IsNull())
+            progressToken = *token;
+    }
+    const std::string idKey = request.id.Serialize();
+    EngineProgress progress(transport, cancels_, idKey, progressToken);
+
+    ToolCallOutcome outcome = DispatchToolCall(name->AsString(), arguments, context_, progress);
+    // The operation has finished (success, failure, or cancel); drop its id so a
+    // late cancel for it cannot linger and affect a future call that reuses the id.
+    cancels_.Forget(idKey);
     if (outcome.protocolError)
     {
         transport.Send(MakeErrorFrame(request.id, outcome.errorCode, outcome.errorMessage));

@@ -792,4 +792,15 @@ std::string MakeErrorFrame(const JsonValue& id, int code, const std::string& mes
     return frame.Serialize();
 }
 
+std::string MakeNotificationFrame(const std::string& method, const JsonValue& params)
+{
+    // A notification carries no id, which is exactly what distinguishes a
+    // server->client progress event from a response (T2.2, mcp-spec.md C.3.1).
+    JsonValue frame = JsonValue::Object();
+    frame.Set("jsonrpc", JsonValue::Str("2.0"));
+    frame.Set("method", JsonValue::Str(method));
+    frame.Set("params", params);
+    return frame.Serialize();
+}
+
 } // namespace mcp

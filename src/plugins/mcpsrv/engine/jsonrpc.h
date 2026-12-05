@@ -176,4 +176,10 @@ std::string MakeResultFrame(const JsonValue& id, const JsonValue& result);
 // `id` may be Null when the offending request had no usable id.
 std::string MakeErrorFrame(const JsonValue& id, int code, const std::string& message);
 
+// Builds a serialized server->client NOTIFICATION frame
+// `{"jsonrpc":"2.0","method":...,"params":...}` — no `id`, so the client never
+// replies (JSON-RPC 2.0). The engine emits these for `notifications/progress`
+// over the SSE stream during a long operation (mcp-spec.md C.3.1, T2.2).
+std::string MakeNotificationFrame(const std::string& method, const JsonValue& params);
+
 } // namespace mcp

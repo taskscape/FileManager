@@ -12,7 +12,9 @@
 // long \\?\ paths, large trees, overwrite and allowDelete guards, resolved-path
 // confinement to the allowlist, cooperative cancellation that leaves no partial
 // target, and the rule that a recursive delete removes a directory reparse point
-// without ever traversing into its target.
+// without ever traversing into its target. It also checks the T2.2 reliability
+// invariant (C.6.5): a copy publishes atomically through a temp sibling, so after
+// a successful OR a cancelled copy no `*.mcpsrv-tmp-*` sibling is left behind.
 //
 // Like the engine probe, fileops_win.cpp is compiled here exactly as it is in
 // mcpsrv.spl (PrecompiledHeader=NotUsing), so a regression in the disk backend
@@ -250,6 +252,21 @@ public:
     int stopAfter = -1;
 };
 
+// True if any temp-publish sibling (`*.mcpsrv-tmp-*`, the name CopyOneFile uses
+// while a copy is in flight) remains in `dirW`. After a successful OR a cancelled
+// copy there must be none: the rename-publish moved it into place, or the
+// cancel/cleanup removed it (mcp-spec.md C.6.5).
+bool AnyTempSibling(const std::wstring& dirW)
+{
+    const std::wstring pattern = dirW + L"\\*.mcpsrv-tmp-*";
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    const bool any = (h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE)
+        FindClose(h);
+    return any;
+}
+
 } // namespace
 
 int main()
@@ -347,6 +364,8 @@ int main()
         overwrite.overwrite = true;
         mcp::OpResult c3 = fs.Copy(Spec(src), Spec(dst), overwrite, noStop);
         Check(c3.ok, "copy with overwrite:true replaces the target");
+        // C.6.5: a successful copy published atomically — no temp sibling lingers.
+        Check(!AnyTempSibling(rootW), "a successful copy leaves no temp-publish sibling behind");
     }
 
     // --- fs_copy (tree) ------------------------------------------------------
@@ -453,6 +472,8 @@ int main()
         mcp::OpResult c = fs.Copy(Spec(src), Spec(dst), f, cancel);
         Check(!c.ok && c.errorCode == "cancelled", "a cancelled copy reports cancelled");
         Check(!ExistsW(W(dst)), "a cancelled copy leaves no partial target under the final name");
+        // C.6.5: the atomic temp-publish must leave no half-written temp behind.
+        Check(!AnyTempSibling(rootW), "a cancelled copy leaves no temp-publish sibling behind");
     }
 
     // --- recursive delete does not traverse a directory reparse point --------

@@ -14,6 +14,12 @@
 // never descends through a directory reparse point (the reparse point is removed
 // as a unit, never the contents of its target).
 //
+// Progress and cancellation (T2.2): long operations report through IMcpProgress
+// and poll StopRequested cooperatively. Reliability (C.6.5): a file copy writes
+// to a temp sibling and publishes it with a rename, and a directory copy whose
+// top this operation created is removed on failure, so a cancelled, failed, or
+// interrupted copy never leaves a partial under the final name.
+//
 // SDK-free so the same source compiles into tools/mcp_fileops_probe.cpp against a
 // real temp file system; see fileops_win.h.
 //
@@ -235,19 +241,74 @@ DWORD CALLBACK ProgressRoutine(LARGE_INTEGER totalFileSize, LARGE_INTEGER totalB
     return PROGRESS_CONTINUE;
 }
 
-// Copies one file with progress. COPY_FILE_FAIL_IF_EXISTS enforces the overwrite
-// guard atomically (mcp-spec.md D-07). On cancellation CopyFileExW removes the
-// partial target before returning.
+// A unique temp sibling of 'dstW' in the same directory, so the publish rename
+// below is a same-volume metadata operation. The destination leaf stays a prefix
+// (a stray temp is recognizable); the suffix is a monotonic counter plus a
+// QueryPerformanceCounter tick (not GetTickCount — the wrap-prone-timing ratchet)
+// so concurrent copies into one directory never collide.
+std::wstring MakeTempSibling(const std::wstring& dstW)
+{
+    static volatile LONG counter = 0;
+    const LONG n = InterlockedIncrement(&counter);
+    LARGE_INTEGER qpc;
+    QueryPerformanceCounter(&qpc);
+    return dstW + L".mcpsrv-tmp-" + std::to_wstring(static_cast<unsigned long>(n)) + L"-" +
+           std::to_wstring(static_cast<unsigned long long>(qpc.QuadPart));
+}
+
+// An IMcpProgress that never reports a stop, used only to drive the shared
+// removal logic (DeleteEntry) when cleaning up this operation's own partial
+// output after a cancel/failure — the cleanup must run even though the real
+// progress sink is, by then, asking to stop.
+struct NoStopProgress : mcp::IMcpProgress
+{
+    void Report(uint64_t, uint64_t, const std::wstring&) override {}
+    bool StopRequested() override { return false; }
+};
+
+// Copies one file atomically (mcp-spec.md C.6.5): write to a temp sibling, then
+// publish it with a rename, so a cancelled, failed, or interrupted copy never
+// leaves a partial under the FINAL name. The overwrite guard (D-07) is enforced
+// against the final name up front, because the temp copy cannot lean on
+// COPY_FILE_FAIL_IF_EXISTS against the destination.
 bool CopyOneFile(const std::wstring& srcW, const std::wstring& dstW, bool overwrite, ProgressCtx& ctx,
                  const char*& code)
 {
+    const DWORD dstAttrs = GetFileAttributesW(dstW.c_str());
+    if (dstAttrs != INVALID_FILE_ATTRIBUTES && !overwrite)
+    {
+        code = "exists"; // overwrite guard: refuse before touching anything
+        return false;
+    }
+
+    const std::wstring tmpW = MakeTempSibling(dstW);
     BOOL cancel = FALSE;
-    const DWORD copyFlags = overwrite ? 0u : static_cast<DWORD>(COPY_FILE_FAIL_IF_EXISTS);
-    if (CopyFileExW(srcW.c_str(), dstW.c_str(), &ProgressRoutine, &ctx, &cancel, copyFlags))
-        return true;
-    const DWORD err = GetLastError();
-    code = ctx.cancelled ? "cancelled" : CodeFromLastError(err);
-    return false;
+    // The temp name is freshly generated, so FAIL_IF_EXISTS only guards against an
+    // astronomically unlikely collision. On cancel CopyFileExW removes the partial
+    // TEMP (never the final name); delete the temp ourselves on any failure too.
+    if (!CopyFileExW(srcW.c_str(), tmpW.c_str(), &ProgressRoutine, &ctx, &cancel,
+                     static_cast<DWORD>(COPY_FILE_FAIL_IF_EXISTS)))
+    {
+        const DWORD err = GetLastError();
+        DeleteFileW(tmpW.c_str()); // never leave a stray temp behind
+        code = ctx.cancelled ? "cancelled" : CodeFromLastError(err);
+        return false;
+    }
+
+    // Publish: rename the completed temp onto the final name. REPLACE_EXISTING
+    // only when the caller opted into overwrite (the guard was honored above);
+    // without it, a target that appeared meanwhile surfaces as "exists".
+    DWORD moveFlags = MOVEFILE_WRITE_THROUGH;
+    if (overwrite)
+        moveFlags |= static_cast<DWORD>(MOVEFILE_REPLACE_EXISTING);
+    if (!MoveFileExW(tmpW.c_str(), dstW.c_str(), moveFlags))
+    {
+        const DWORD err = GetLastError();
+        DeleteFileW(tmpW.c_str());
+        code = CodeFromLastError(err);
+        return false;
+    }
+    return true;
 }
 
 // Measures a tree's byte size without descending into directory reparse points
@@ -425,6 +486,9 @@ const char* DeleteEntry(const std::wstring& w, DWORD attrs, bool recursive, mcp:
 const char* MoveCrossVolume(const std::wstring& srcW, const std::wstring& dstW, bool overwrite,
                             mcp::IMcpProgress& progress)
 {
+    const DWORD dstPre = GetFileAttributesW(dstW.c_str());
+    const bool dstPreexisted = (dstPre != INVALID_FILE_ATTRIBUTES);
+
     uint64_t total = 0;
     const bool sized = TreeSize(srcW, total);
     ProgressCtx ctx;
@@ -436,7 +500,21 @@ const char* MoveCrossVolume(const std::wstring& srcW, const std::wstring& dstW, 
 
     const char* code = nullptr;
     if (!CopyTree(srcW, dstW, overwrite, ctx, code))
+    {
+        // The source is untouched until the copy leg fully succeeds, so a failed
+        // cross-volume move is recoverable; still clear a destination this leg
+        // created so no partial persists under the final name (mcp-spec.md C.6.5).
+        if (!dstPreexisted)
+        {
+            const DWORD a = GetFileAttributesW(dstW.c_str());
+            if (a != INVALID_FILE_ATTRIBUTES)
+            {
+                NoStopProgress noStop;
+                DeleteEntry(dstW, a, true, noStop);
+            }
+        }
         return code != nullptr ? code : "ioError";
+    }
 
     const DWORD attrs = GetFileAttributesW(srcW.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES)
@@ -604,6 +682,12 @@ mcp::OpResult CFileOpsWin::Copy(const mcp::PathSpec& src, const mcp::PathSpec& d
         return r;
     }
 
+    // Whether the destination top already existed decides cleanup policy on
+    // failure below (mcp-spec.md C.6.5): a destination this operation created is
+    // removed; a pre-existing one (a merge copy) is left as the user had it.
+    const DWORD dstPre = GetFileAttributesW(dstW.c_str());
+    const bool dstPreexisted = (dstPre != INVALID_FILE_ATTRIBUTES);
+
     uint64_t total = 0;
     const bool sized = TreeSize(srcResolved, total);
 
@@ -617,6 +701,19 @@ mcp::OpResult CFileOpsWin::Copy(const mcp::PathSpec& src, const mcp::PathSpec& d
     const char* code = nullptr;
     if (!CopyTree(srcResolved, dstW, flags.overwrite, ctx, code))
     {
+        // Reliability (mcp-spec.md C.6.5): if this operation created the
+        // destination top (a directory tree), remove the partial so nothing
+        // persists under the final name. A single-file copy already left only a
+        // temp, which CopyOneFile deleted; a pre-existing destination is untouched.
+        if (!dstPreexisted)
+        {
+            const DWORD a = GetFileAttributesW(dstW.c_str());
+            if (a != INVALID_FILE_ATTRIBUTES)
+            {
+                NoStopProgress noStop; // cleanup must run even though the sink now stops
+                DeleteEntry(dstW, a, true, noStop);
+            }
+        }
         r.errorCode = code != nullptr ? code : "ioError";
         return r;
     }

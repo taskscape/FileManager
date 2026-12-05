@@ -168,6 +168,11 @@
     <ClCompile Include="..\engine\path_kind.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\engine\progress.cpp">
+      <!-- Progress notifications + cooperative cancellation (mcp-spec.md T2.2).
+           Engine unit: no plug-in PCH, builds into mcpsrv.spl with /J. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="..\precomp.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
@@ -219,6 +224,8 @@
     <ClInclude Include="..\engine\tools.h">
     </ClInclude>
     <ClInclude Include="..\engine\path_kind.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\progress.h">
     </ClInclude>
     <ClInclude Include="..\precomp.h">
     </ClInclude>
