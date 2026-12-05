@@ -17,6 +17,8 @@
 
 #include "path_kind.h"
 
+#include <limits>
+
 namespace mcp
 {
 
@@ -182,16 +184,32 @@ bool RequireString(const JsonValue& args, const char* key, std::string& out, Too
     return true;
 }
 
-bool RequireInt(const JsonValue& args, const char* key, long long& out, ToolCallOutcome& err)
+// Reads a required bookmark handle. A handle MUST be a JSON integer that fits in
+// BookmarkHandle: a real would let AsInt truncate (1.9 -> 1) and an out-of-range
+// value would narrow, either way aliasing a *different* saved host and its stored
+// credentials — so both are -32602 (mcp-spec.md D-05, C.3.5). The (min)()/(max)()
+// parenthesization defuses any min/max macro, though the SDK-free engine defines
+// none. TODO(T1.3): fold into the authoritative JSON-Schema argument validation.
+bool RequireHandle(const JsonValue& args, const char* key, BookmarkHandle& out,
+                   ToolCallOutcome& err)
 {
     const JsonValue* v = args.IsObject() ? args.Find(key) : nullptr;
-    if (v == nullptr || !v->IsNumber())
+    if (v == nullptr || v->Type() != JsonType::Int)
     {
         err = ProtocolError(kJsonRpcInvalidParams,
-                            std::string("missing or non-integer argument \"") + key + "\"");
+                            std::string("argument \"") + key + "\" must be an integer handle");
         return false;
     }
-    out = v->AsInt();
+    long long raw = v->AsInt();
+    const long long lo = static_cast<long long>((std::numeric_limits<BookmarkHandle>::min)());
+    const long long hi = static_cast<long long>((std::numeric_limits<BookmarkHandle>::max)());
+    if (raw < lo || raw > hi)
+    {
+        err = ProtocolError(kJsonRpcInvalidParams,
+                            std::string("argument \"") + key + "\" is out of range");
+        return false;
+    }
+    out = static_cast<BookmarkHandle>(raw);
     return true;
 }
 
@@ -203,7 +221,10 @@ void Audit(McpEngineContext& ctx, const std::string& tool, const std::string& ou
         AuditEntry e;
         e.tool = tool;
         e.outcome = outcome;
-        e.detail = detail; // caller guarantees no secret (D-05, C.6.4)
+        // Defence in depth for D-05/C.6.4: strip any URL userinfo here, at the one
+        // choke point, so no call site can record a credential even by mistake.
+        // Non-URL details (handles, counts, disk paths) pass through unchanged.
+        e.detail = RedactSecretsForAudit(detail);
         ctx.audit->Record(e);
     }
 }
@@ -221,6 +242,16 @@ ToolCallOutcome DoFsList(const JsonValue& args, McpEngineContext& ctx)
     {
         Audit(ctx, "fs_list", "rejected", "invalidPath");
         return Ok(ErrorResult("invalidPath", "path is not a recognized disk or ftp path"));
+    }
+    if (spec.kind == PathKind::Ftp)
+    {
+        // Refuse rather than hand an ftp: path to the disk/UNC backend, which
+        // would list an unrelated local path (a confused deputy). A client
+        // reaches an FTP host through ftp_open + ftp_list. TODO(T1.4/T3.x): route
+        // ftp: paths to IFtpOps once remote-path routing lands.
+        Audit(ctx, "fs_list", "notImplemented", "ftp");
+        return Ok(ErrorResult("notImplemented",
+                              "fs_list does not yet route ftp: paths; use ftp_open then ftp_list"));
     }
     if (ctx.fileOps == nullptr)
         return Ok(ErrorResult("unavailable", "file operations backend is not available"));
@@ -250,6 +281,14 @@ ToolCallOutcome DoFsStat(const JsonValue& args, McpEngineContext& ctx)
     {
         Audit(ctx, "fs_stat", "rejected", "invalidPath");
         return Ok(ErrorResult("invalidPath", "path is not a recognized disk or ftp path"));
+    }
+    if (spec.kind == PathKind::Ftp)
+    {
+        // See DoFsList: fs_stat has no FTP routing yet, and IFtpOps has no Stat;
+        // refuse instead of statting an unrelated local path. TODO(T1.4/T3.x).
+        Audit(ctx, "fs_stat", "notImplemented", "ftp");
+        return Ok(ErrorResult("notImplemented",
+                              "fs_stat does not yet route ftp: paths; use ftp_open then ftp_list"));
     }
     if (ctx.fileOps == nullptr)
         return Ok(ErrorResult("unavailable", "file operations backend is not available"));
@@ -318,12 +357,12 @@ ToolCallOutcome DoFtpListBookmarks(McpEngineContext& ctx)
 ToolCallOutcome DoFtpOpen(const JsonValue& args, McpEngineContext& ctx)
 {
     ToolCallOutcome err;
-    long long handle = 0;
-    if (!RequireInt(args, "handle", handle, err))
+    BookmarkHandle handle = 0;
+    if (!RequireHandle(args, "handle", handle, err))
         return err;
     if (ctx.ftpOps == nullptr)
         return Ok(ErrorResult("ftpUnavailable", "the FTP plug-in is not available"));
-    OpenResult r = ctx.ftpOps->Open(static_cast<BookmarkHandle>(handle));
+    OpenResult r = ctx.ftpOps->Open(handle);
     if (!r.ok)
     {
         // interactiveRequired is a normal, documented tool-level outcome (R-02).
@@ -341,15 +380,15 @@ ToolCallOutcome DoFtpOpen(const JsonValue& args, McpEngineContext& ctx)
 ToolCallOutcome DoFtpList(const JsonValue& args, McpEngineContext& ctx)
 {
     ToolCallOutcome err;
-    long long handle = 0;
-    if (!RequireInt(args, "handle", handle, err))
+    BookmarkHandle handle = 0;
+    if (!RequireHandle(args, "handle", handle, err))
         return err;
     std::string remotePath;
     if (!RequireString(args, "remotePath", remotePath, err))
         return err;
     if (ctx.ftpOps == nullptr)
         return Ok(ErrorResult("ftpUnavailable", "the FTP plug-in is not available"));
-    ListResult r = ctx.ftpOps->List(static_cast<BookmarkHandle>(handle), remotePath);
+    ListResult r = ctx.ftpOps->List(handle, remotePath);
     if (!r.ok)
     {
         Audit(ctx, "ftp_list", "error", r.errorCode);

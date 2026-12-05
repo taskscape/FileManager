@@ -319,6 +319,33 @@ int main()
               "the dispatcher reached IFileOps::List with the classified path");
     }
 
+    // 4b) an ftp: path is refused, not misrouted to the disk backend, and no
+    //     credential embedded in the URL is echoed or audited (C.3.4, D-05) ----
+    {
+        int listCallsBefore = fileOps.listCalls;
+        size_t auditBefore = audit.records.size();
+        session.Dispatch(
+            R"({"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"fs_list","arguments":{"path":"ftp://deploy:s3cr3t@ftp.example.com/pub"}}})",
+            transport);
+        const std::string& frame = transport.frames.back();
+        mcp::JsonValue reply = ParseFrame(frame, "fs_list ftp path");
+        const mcp::JsonValue* result = Member(reply, "result");
+        const mcp::JsonValue* isError = result != nullptr ? Member(*result, "isError") : nullptr;
+        Check(isError != nullptr && isError->IsBool() && isError->AsBool(),
+              "fs_list refuses an ftp path instead of routing it to the disk backend");
+        Check(fileOps.listCalls == listCallsBefore,
+              "fs_list did not reach IFileOps::List for an ftp path");
+        Check(!ContainsCi(frame, "s3cr3t"), "the ftp password never appears in the reply frame");
+        bool secretAudited = false;
+        for (size_t i = auditBefore; i < audit.records.size(); ++i)
+        {
+            if (ContainsCi(audit.records[i].detail, "s3cr3t") ||
+                ContainsCi(audit.records[i].detail, "deploy"))
+                secretAudited = true;
+        }
+        Check(!secretAudited, "no ftp credential (user or password) reaches an audit record");
+    }
+
     // 5) tools/call ftp_list_bookmarks — and the no-password invariant --------
     session.Dispatch(
         R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ftp_list_bookmarks"}})",
@@ -350,6 +377,28 @@ int main()
         // which match "password"/"passwd" but not "savePassword".
         Check(!ContainsCi(frame, "\"password\"") && !ContainsCi(frame, "\"passwd\""),
               "no password field token appears anywhere in the bookmark frame");
+    }
+
+    // 5b) a bookmark handle must be a whole, in-range integer: a fractional or
+    //     oversized handle is -32602, never a silent truncation onto a different
+    //     saved host and its stored credentials (D-05, C.3.5) -----------------
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"ftp_open","arguments":{"handle":1.9}}})",
+        transport);
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "fractional handle");
+        const mcp::JsonValue* error = Member(reply, "error");
+        const mcp::JsonValue* code = error != nullptr ? Member(*error, "code") : nullptr;
+        Check(code != nullptr && code->AsInt() == -32602, "a fractional ftp handle maps to -32602");
+    }
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"ftp_open","arguments":{"handle":4294967296}}})",
+        transport);
+    {
+        mcp::JsonValue reply = ParseFrame(transport.frames.back(), "out-of-range handle");
+        const mcp::JsonValue* error = Member(reply, "error");
+        const mcp::JsonValue* code = error != nullptr ? Member(*error, "code") : nullptr;
+        Check(code != nullptr && code->AsInt() == -32602, "an out-of-range ftp handle maps to -32602");
     }
 
     // 6) unknown tool -> -32601 ----------------------------------------------
