@@ -143,6 +143,14 @@
     </ClCompile>
     <ClCompile Include="..\server\security.cpp">
     </ClCompile>
+    <ClCompile Include="..\server\fileops_win.cpp">
+      <!-- Win32 IFileOps backend (mcp-spec.md T2.1). SDK-free (only <windows.h>
+           plus the engine headers), so the same source compiles into the T2.1
+           probe (tools/mcp_fileops_probe.cpp). Build it without the plug-in PCH,
+           like the engine units and the FTP resolver, so the include set is
+           identical in both builds. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <!-- Host-independent engine (mcp-spec.md C.2.3). These translation units must
          NOT use the plug-in PCH (they include no precomp.h / SDK / WinLib headers,
          mcp-spec.md T0.2), so every configuration compiles them with
@@ -197,6 +205,8 @@
     <ClInclude Include="..\server\listener.h">
     </ClInclude>
     <ClInclude Include="..\server\security.h">
+    </ClInclude>
+    <ClInclude Include="..\server\fileops_win.h">
     </ClInclude>
     <ClInclude Include="..\engine\mcp_engine.h">
     </ClInclude>

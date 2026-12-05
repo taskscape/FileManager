@@ -1115,6 +1115,12 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-engine.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-mcp-engine.ps1 ($architecture)"
+    # MCP disk file-ops backend (mcp-spec.md T2.1): the Win32 \\?\ IFileOps
+    # implementation must build exactly as the plug-in does (PrecompiledHeader=
+    # NotUsing, both char signednesses) and pass against a real temp file system.
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-fileops.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-mcp-fileops.ps1 ($architecture)"
     # MCP Server <-> FTP automation interface resolution spike (mcp-spec.md T0.4 / C.4.1):
     # the export must resolve and negotiate versions on every shipped bitness.
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-ftp-automation-resolution.ps1' `

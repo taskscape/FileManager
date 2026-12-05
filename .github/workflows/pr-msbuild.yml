@@ -150,6 +150,13 @@ jobs:
         # /I engine /I src against in-memory doubles (mcp-spec.md T0.2).
         run: .\tools\test-mcp-engine.ps1 -Architecture x64
 
+      - name: Exercise MCP disk file-ops backend (T2.1)
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: the Win32 \\?\ IFileOps backend
+        # builds as mcpsrv.spl does (PrecompiledHeader=NotUsing, both char
+        # signednesses) and runs against a real temp file system (mcp-spec.md T2.1).
+        run: .\tools\test-mcp-fileops.ps1 -Architecture x64
+
       - name: Exercise MCP Server FTP automation interface resolution (T0.4)
         # Runs in BOTH matrix jobs, unlike the x64-only probes above: the
         # GetFTPAutomationInterface export name is .def-mapped over an x86
