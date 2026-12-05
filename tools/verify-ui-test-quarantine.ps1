@@ -56,7 +56,9 @@ foreach ($entry in @($manifest.tests)) {
     $source = Get-Content -LiteralPath $sourcePath -Raw
     # Parameterized cases declare [TestCase] instead of [Test], so inspect the whole attribute
     # block before the method and accept both spellings when validating quarantine coverage.
-    $methodPattern = '(?s)(?<attributes>(?:\s*\[[^\]]+\]\s*)+)public\s+void\s+' + [regex]::Escape($entry.testName) + '\s*\('
+    # Accept async Task tests as well as void: NUnit test methods may legitimately return Task,
+    # so the quarantine contract must cover them or an async flake could never be quarantined.
+    $methodPattern = '(?s)(?<attributes>(?:\s*\[[^\]]+\]\s*)+)public\s+(?:async\s+)?(?:void|Task)\s+' + [regex]::Escape($entry.testName) + '\s*\('
     $matches = [regex]::Matches($source, $methodPattern)
     if ($matches.Count -ne 1) {
         throw "Quarantine entry must identify exactly one [Test] method: $($entry.fullyQualifiedName)"
@@ -76,12 +78,24 @@ foreach ($entry in @($manifest.tests)) {
         throw "Quarantine entry testName does not match its fullyQualifiedName: $($entry.fullyQualifiedName)"
     }
 
+    # Resolve the declaration against the file's actual namespace rather than assuming a flat
+    # namespace.Class.Method shape: the source namespace must be a prefix of the fully-qualified name,
+    # and every segment between it and the method must be a class declared here. This accepts nested
+    # test fixtures (namespace.Outer.Inner.Method) so a flake inside one can still be quarantined.
     $qualifiedSegments = $entry.fullyQualifiedName.Split('.')
-    $declaringType = $qualifiedSegments[$qualifiedSegments.Length - 2]
-    $declaringNamespace = ($qualifiedSegments[0..($qualifiedSegments.Length - 3)] -join '.')
-    if ($source -notmatch ('namespace\s+' + [regex]::Escape($declaringNamespace) + '(?:;|\s)') -or
-        $source -notmatch ('class\s+' + [regex]::Escape($declaringType) + '\b')) {
+    $namespaceMatch = [regex]::Match($source, 'namespace\s+(?<ns>[A-Za-z_][A-Za-z0-9_.]*)')
+    if (-not $namespaceMatch.Success) {
+        throw "Quarantine entry source file declares no namespace: $($entry.fullyQualifiedName)"
+    }
+    $declaredNamespace = $namespaceMatch.Groups['ns'].Value
+    if (-not $entry.fullyQualifiedName.StartsWith("$declaredNamespace.", [StringComparison]::Ordinal)) {
         throw "Quarantine entry fullyQualifiedName does not match its source declaration: $($entry.fullyQualifiedName)"
+    }
+    # Segments after the namespace and before the method name are the (possibly nested) declaring classes.
+    for ($segmentIndex = $declaredNamespace.Split('.').Length; $segmentIndex -lt $qualifiedSegments.Length - 1; $segmentIndex++) {
+        if ($source -notmatch ('class\s+' + [regex]::Escape($qualifiedSegments[$segmentIndex]) + '\b')) {
+            throw "Quarantine entry fullyQualifiedName does not match its source declaration: $($entry.fullyQualifiedName)"
+        }
     }
 }
 
@@ -96,9 +110,9 @@ Get-ChildItem -LiteralPath $uiTestSourceRoot -Filter '*.cs' -Recurse | ForEach-O
     # Path.GetRelativePath is unavailable in the Windows PowerShell/.NET Framework host used by the release runner.
     $relativePath = $_.FullName.Substring($repositoryRoot.Length).TrimStart([char[]]@('\', '/')) -replace '\\', '/'
     $source = Get-Content -LiteralPath $_.FullName -Raw
-    foreach ($match in [regex]::Matches($source, '(?s)(?<attributes>(?:\s*\[[^\]]+\]\s*)+)public\s+void\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(')) {
+    foreach ($match in [regex]::Matches($source, '(?s)(?<attributes>(?:\s*\[[^\]]+\]\s*)+)public\s+(?:async\s+)?(?:void|Task)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(')) {
         $attributes = $match.Groups['attributes'].Value
-        # Mirror the manifest-side pattern: [TestCase] parameterized tests are quarantinable too.
+        # Mirror the manifest-side pattern: [TestCase] parameterized tests and async Task tests are quarantinable too.
         if ($attributes -match '\[Test(?:\]|Case)' -and $attributes -match '\[Category\("Quarantined"\)\]') {
             [void]$categorizedLocations.Add($relativePath + '::' + $match.Groups['name'].Value)
         }

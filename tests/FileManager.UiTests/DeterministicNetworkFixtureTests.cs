@@ -101,7 +101,12 @@ public sealed class DeterministicNetworkFixtureTests
     [NonParallelizable]
     public sealed class ProductFtpControlConnectionTests : FileManagerUiTestBase
     {
+        // Quarantined: the FTP connect dialog's host-address field intermittently isn't found in time
+        // (element-lookup race in ConnectFtpServer); the release filter excludes TestCategory=Quarantined
+        // so this flake cannot red the gate, while the scheduled monitor still tracks it. See quarantined-ui-tests.json.
+        // Keep [Test] and [Category] contiguous: verify-ui-test-quarantine.ps1 reads the attribute block.
         [Test]
+        [Category("Quarantined")]
         public async Task Quick_connect_consumes_a_fragmented_greeting_before_the_fixture_disconnects()
         {
             var receivedCommand = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);

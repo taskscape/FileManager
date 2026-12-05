@@ -27,6 +27,15 @@
       "owner": "FileManager maintainers",
       "trackingReference": "https://github.com/taskscape/FileManager/actions/runs/45823982621",
       "expiresOn": "2026-12-24"
+    },
+    {
+      "fullyQualifiedName": "FileManager.UiTests.DeterministicNetworkFixtureTests.ProductFtpControlConnectionTests.Quick_connect_consumes_a_fragmented_greeting_before_the_fixture_disconnects",
+      "sourceFile": "tests/FileManager.UiTests/DeterministicNetworkFixtureTests.cs",
+      "testName": "Quick_connect_consumes_a_fragmented_greeting_before_the_fixture_disconnects",
+      "reason": "Observed 2026-12-05: a local release-parity run failed this case with 'FTP connect dialog did not expose its host-address field' (hostBox null in ConnectFtpServer), a connect-dialog element-lookup race. The same test passed in that run's focused DeterministicNetworkFixtureTests check and on an authoritative single-test rerun, so the failure is a timing flake, not a product regression. Retain quarantine pending a synchronization fix in the dialog lookup or repeated-run evidence.",
+      "owner": "FileManager maintainers",
+      "trackingReference": "https://github.com/taskscape/FileManager/issues/63",
+      "expiresOn": "2027-01-05"
     }
   ]
 }
