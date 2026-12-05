@@ -157,6 +157,13 @@
            identical in both builds. -->
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\server\http_server.cpp">
+      <!-- MCP-over-HTTP endpoint (mcp-spec.md T4 / C.3.1). SDK-free (standard
+           library + engine headers only; sockets stay behind IByteChannel), so
+           the same source compiles into the T4 probe (tools/mcp_http_server_probe.cpp).
+           No plug-in PCH, like the engine units. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <!-- Host-independent engine (mcp-spec.md C.2.3). These translation units must
          NOT use the plug-in PCH (they include no precomp.h / SDK / WinLib headers,
          mcp-spec.md T0.2), so every configuration compiles them with
@@ -220,6 +227,8 @@
     <ClInclude Include="..\server\security.h">
     </ClInclude>
     <ClInclude Include="..\server\fileops_win.h">
+    </ClInclude>
+    <ClInclude Include="..\server\http_server.h">
     </ClInclude>
     <ClInclude Include="..\engine\mcp_engine.h">
     </ClInclude>

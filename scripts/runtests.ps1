@@ -1133,6 +1133,13 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-ftpops-bridge.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-mcp-ftpops-bridge.ps1 ($architecture)"
+    # MCP-over-HTTP endpoint (mcp-spec.md T4 / C.3.1, C.3.2, C.6.2): the transport
+    # layer above the engine (bearer-token auth, Streamable-HTTP lifecycle,
+    # routing, body limits, session store) builds as mcpsrv.spl does (PCH=NotUsing,
+    # both char signednesses) and is driven over an in-memory byte channel.
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-http-server.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-mcp-http-server.ps1 ($architecture)"
 }
 
 $cmarkSkipReason = $null

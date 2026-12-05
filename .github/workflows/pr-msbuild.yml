@@ -157,6 +157,15 @@ jobs:
         # signednesses) and runs against a real temp file system (mcp-spec.md T2.1).
         run: .\tools\test-mcp-fileops.ps1 -Architecture x64
 
+      - name: Exercise MCP-over-HTTP endpoint (T4)
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: the HTTP transport layer above
+        # the engine (bearer-token auth, Streamable-HTTP lifecycle, routing, body
+        # limits, session store) builds SDK-free (PCH=NotUsing, both char
+        # signednesses) and is driven over an in-memory byte channel (mcp-spec.md
+        # C.3.1/C.3.2/C.6.2).
+        run: .\tools\test-mcp-http-server.ps1 -Architecture x64
+
       - name: Exercise MCP Server FTP automation interface resolution (T0.4)
         # Runs in BOTH matrix jobs, unlike the x64-only probes above: the
         # GetFTPAutomationInterface export name is .def-mapped over an x86
