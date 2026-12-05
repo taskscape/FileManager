@@ -135,6 +135,12 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\bridge\ftpops_bridge.cpp">
+      <!-- IFtpOps adapter over IFTPAutomation (mcp-spec.md T3.2). SDK-free like
+           the resolver, so the same source compiles into the T3.2 probe
+           (tools/mcp_ftpops_bridge_probe.cpp); no plug-in PCH. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="..\mcpsrv.cpp">
     </ClCompile>
     <ClCompile Include="..\menu.cpp">
@@ -204,6 +210,8 @@
     <ClInclude Include="..\mcpsrv.h">
     </ClInclude>
     <ClInclude Include="..\bridge\ftp_automation_resolver.h">
+    </ClInclude>
+    <ClInclude Include="..\bridge\ftpops_bridge.h">
     </ClInclude>
     <ClInclude Include="..\..\ftp\ftpautomation.h">
     </ClInclude>

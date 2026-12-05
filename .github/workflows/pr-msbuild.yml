@@ -168,6 +168,16 @@ jobs:
           $arch = if ('${{ matrix.platform }}' -eq 'Win32') { 'x86' } else { 'x64' }
           .\tools\test-ftp-automation-resolution.ps1 -Architecture $arch
 
+      - name: Exercise MCP Server FTP-ops bridge (T3.2)
+        # Runs in BOTH matrix jobs like the resolution probe: the bridge calls the
+        # WINAPI/__stdcall IFTPAutomation vtable, so an x86-only calling-convention
+        # regression must fail CI. scripts/runtests.ps1 exercises both
+        # architectures; mapping Win32 to x86 here keeps the two testing paths in
+        # parity (mcp-spec.md T3.2 / C.4.2).
+        run: |
+          $arch = if ('${{ matrix.platform }}' -eq 'Win32') { 'x86' } else { 'x64' }
+          .\tools\test-mcp-ftpops-bridge.ps1 -Architecture $arch
+
       - name: Register MSVC problem matcher
         # This reviewed commit replaces the mutable master branch in PR builds.
         uses: ammaraskar/msvc-problem-matcher@541aa4360062d76d9620af6b8bd35cfa0c5ef19f

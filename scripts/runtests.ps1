@@ -1126,6 +1126,13 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-ftp-automation-resolution.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-ftp-automation-resolution.ps1 ($architecture)"
+    # MCP Server FTP-ops bridge (mcp-spec.md T3.2 / C.4.2, C.4.3): the IFtpOps
+    # adapter over IFTPAutomation builds as mcpsrv.spl does (PrecompiledHeader=
+    # NotUsing, both char signednesses) and maps bookmarks without exposing a
+    # password, returning an honest status for the not-yet-implemented operations.
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-ftpops-bridge.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-mcp-ftpops-bridge.ps1 ($architecture)"
 }
 
 $cmarkSkipReason = $null
