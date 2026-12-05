@@ -52,6 +52,7 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
         startParams.Port = Config.Port;
         startParams.Roots = Config.Roots;
         startParams.ReadBeyondRoots = Config.ReadBeyondRoots != 0;
+        startParams.DefaultOverwrite = Config.DefaultOverwrite != 0;
         startParams.AuditPath = Config.AuditPath;
         startParams.AuditMaxKB = Config.AuditMaxKB;
         if (MCPServer.Start(startParams, err, sizeof(err)))

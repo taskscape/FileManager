@@ -416,12 +416,27 @@ bool ArgBool(const JsonValue& args, const char* key)
     return (v != nullptr && v->IsBool()) ? v->AsBool() : false;
 }
 
-// Collects the guard flags (mcp-spec.md D-07). Each defaults false, so a client
-// must opt in to every destructive or overwriting action.
-OpFlags ReadOpFlags(const JsonValue& args)
+// Like ArgBool, but returns 'fallback' when the key is absent, so a server-side
+// default can apply to an omitted flag. A present-but-wrong-type value (which the
+// schema validation already rejects before dispatch) reads as false.
+bool ArgBoolOr(const JsonValue& args, const char* key, bool fallback)
+{
+    const JsonValue* v = args.IsObject() ? args.Find(key) : nullptr;
+    if (v == nullptr)
+        return fallback;
+    return v->IsBool() ? v->AsBool() : false;
+}
+
+// Collects the guard flags (mcp-spec.md D-07). recursive and allowDelete always
+// default false, so a client must opt in to every destructive action. overwrite
+// also defaults false UNLESS the host enabled DefaultOverwrite (C.7): then an
+// omitted overwrite flag takes that server default, while an explicit client flag
+// still wins. The overwrite guard is unchanged -- overwriting an existing target
+// needs the effective flag true, whatever supplied it.
+OpFlags ReadOpFlags(const JsonValue& args, bool defaultOverwrite)
 {
     OpFlags flags;
-    flags.overwrite = ArgBool(args, "overwrite");
+    flags.overwrite = ArgBoolOr(args, "overwrite", defaultOverwrite);
     flags.recursive = ArgBool(args, "recursive");
     flags.allowDelete = ArgBool(args, "allowDelete");
     return flags;
@@ -672,7 +687,9 @@ ToolCallOutcome DoNotImplemented(const std::string& tool, McpEngineContext& ctx)
 // are enforced inside the backend where the filesystem is known.
 ToolCallOutcome DoFsDelete(const JsonValue& args, McpEngineContext& ctx, IMcpProgress& progress)
 {
-    OpFlags flags = ReadOpFlags(args);
+    // fs_delete ignores overwrite, but pass the host default uniformly so every
+    // handler reads flags the same way.
+    OpFlags flags = ReadOpFlags(args, ctx.defaultOverwrite);
     if (!flags.allowDelete)
     {
         // The guard is value-level: the schema requires the key, this requires true.
@@ -716,7 +733,7 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
                                IMcpProgress& progress)
 {
     const bool isMove = (tool == "fs_move");
-    const OpFlags flags = ReadOpFlags(args);
+    const OpFlags flags = ReadOpFlags(args, ctx.defaultOverwrite);
     const std::string& source = ArgString(args, "source");
     const std::string& target = ArgString(args, "target");
     PathSpec srcSpec = MakePathSpec(source);

@@ -55,6 +55,7 @@ struct CMcpServerStartParams
     int Port = 0;             // fixed port when PortMode == 1
     std::string Roots;        // AllowRoots; empty => fail-closed (deny all disk ops)
     bool ReadBeyondRoots = false;
+    bool DefaultOverwrite = false; // default for an omitted overwrite flag (C.7 DefaultOverwrite)
     std::string AuditPath;    // AuditPath; empty => the listener picks a writable default
     int AuditMaxKB = 4096;    // AuditMaxKB rotation threshold (0 => no rotation)
 };

@@ -49,6 +49,7 @@ CMcpConfig Config = {
     0,    // PortMode: ephemeral
     0,    // Port
     0,    // ReadBeyondRoots: off by default (reads confined to the roots too, C.6.3)
+    0,    // DefaultOverwrite: off by default (C.7: an omitted overwrite flag never overwrites)
     4096, // AuditMaxKB: C.7 default rotation threshold
           // Roots / AuditPath: empty std::string (deny-all; a default audit path is used)
 };
@@ -63,6 +64,7 @@ static const char* CONFIG_AUTOSTART = "Auto Start";
 static const char* CONFIG_PORTMODE = "Port Mode";
 static const char* CONFIG_PORT = "Port";
 static const char* CONFIG_READBEYOND = "ReadBeyondRoots";
+static const char* CONFIG_DEFAULTOVERWRITE = "DefaultOverwrite";
 static const char* CONFIG_ROOTS = "AllowRoots";
 static const char* CONFIG_AUDITPATH = "AuditPath";
 static const char* CONFIG_AUDITMAXKB = "AuditMaxKB";
@@ -229,6 +231,8 @@ CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
         }
         if (registry->GetValue(regKey, CONFIG_READBEYOND, REG_DWORD, &v, sizeof(DWORD)))
             Config.ReadBeyondRoots = (v != 0) ? 1 : 0;
+        if (registry->GetValue(regKey, CONFIG_DEFAULTOVERWRITE, REG_DWORD, &v, sizeof(DWORD)))
+            Config.DefaultOverwrite = (v != 0) ? 1 : 0;
         if (registry->GetValue(regKey, CONFIG_AUDITMAXKB, REG_DWORD, &v, sizeof(DWORD)))
         {
             // Clamp to a sane ceiling (1 GiB in KiB); 0 keeps the "no rotation" option.
@@ -263,6 +267,8 @@ CPluginInterface::SaveConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
     registry->SetValue(regKey, CONFIG_PORT, REG_DWORD, &v, sizeof(DWORD));
     v = Config.ReadBeyondRoots;
     registry->SetValue(regKey, CONFIG_READBEYOND, REG_DWORD, &v, sizeof(DWORD));
+    v = Config.DefaultOverwrite;
+    registry->SetValue(regKey, CONFIG_DEFAULTOVERWRITE, REG_DWORD, &v, sizeof(DWORD));
     v = Config.AuditMaxKB;
     registry->SetValue(regKey, CONFIG_AUDITMAXKB, REG_DWORD, &v, sizeof(DWORD));
     // Persist the variable-length strings with their terminator so GetSize/GetValue round-trips.

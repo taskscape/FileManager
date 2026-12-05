@@ -275,6 +275,9 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
     endpointContext.ftpOps = FtpOps.get();
     endpointContext.audit = AuditLog.get();
     endpointContext.policy = Policy.get();
+    // Server default for an omitted overwrite flag (C.7); the guard still requires
+    // the effective flag true to replace an existing target.
+    endpointContext.defaultOverwrite = params.DefaultOverwrite;
     Endpoint = std::make_unique<mcp::CMcpHttpServer>(std::string(Token), endpointContext);
 
     // Launch the accept loop on a CThreadQueue worker (no raw CreateThread; C.5.3).

@@ -147,21 +147,29 @@ public:
         r.attrs = 0x20;
         return r;
     }
+    // Records the overwrite flag the engine passed, so the DefaultOverwrite table
+    // can prove an omitted flag inherits the host default while an explicit flag
+    // wins (mcp-spec.md C.7).
+    mutable bool lastCopyOverwrite = false;
+    mutable bool lastMoveOverwrite = false;
+
     // T2.2 wired fs_copy/fs_move/fs_delete to IFileOps, so a confinement-passing
     // disk op now reaches here and must get a definite result; return success so
     // the confinement table sees an allowed op reach the backend ("" tool code).
-    mcp::OpResult Copy(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
+    mcp::OpResult Copy(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags& flags,
                        mcp::IMcpProgress&) override
     {
+        lastCopyOverwrite = flags.overwrite;
         mcp::OpResult r;
         r.ok = true;
         r.bytes = 11;
         r.flag = true; // verified
         return r;
     }
-    mcp::OpResult Move(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
+    mcp::OpResult Move(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags& flags,
                        mcp::IMcpProgress&) override
     {
+        lastMoveOverwrite = flags.overwrite;
         mcp::OpResult r;
         r.ok = true;
         r.flag = true; // moved
@@ -963,6 +971,52 @@ void RunProgressCancelTable(const mcp::McpEngineContext& base)
     }
 }
 
+// DefaultOverwrite table (mcp-spec.md C.7): the server default fills ONLY an
+// omitted overwrite flag; an explicit client flag always wins. Drives fs_copy
+// against a backend that records the overwrite flag the engine actually passed.
+void RunDefaultOverwriteTable(const mcp::McpEngineContext& base)
+{
+    std::printf("\nDefaultOverwrite table (C.7)\n");
+
+    mcp::RootAllowlist policy = mcp::ParseRootAllowlist("C:\\work", false);
+
+    // Runs one initialized, confinement-passing fs_copy under the given server
+    // default and returns the overwrite flag the backend saw.
+    auto copyOverwriteSeen = [&](bool defaultOverwrite, const char* argsObject) -> bool {
+        FileOpsDouble fileOps;
+        mcp::McpEngineContext ctx = base;
+        ctx.fileOps = &fileOps;
+        ctx.policy = &policy;
+        ctx.defaultOverwrite = defaultOverwrite;
+        mcp::McpSession session(ctx);
+        TransportDouble boot;
+        session.Dispatch(
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+        session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
+        TransportDouble t;
+        std::string frame =
+            std::string(R"({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"fs_copy","arguments":)") +
+            argsObject + "}}";
+        session.Dispatch(frame, t);
+        // The copy must reach the backend (allowed path) for the flag to mean anything.
+        Check(ToolResultCode(t.frames.back(), "default-overwrite copy") == "",
+              "the default-overwrite copy reached the backend");
+        return fileOps.lastCopyOverwrite;
+    };
+
+    // An omitted flag inherits the server default (off stays false; on fills true).
+    Check(!copyOverwriteSeen(false, R"({"source":"C:\\work\\a","target":"C:\\work\\b"})"),
+          "omitted overwrite + DefaultOverwrite off -> backend sees false");
+    Check(copyOverwriteSeen(true, R"({"source":"C:\\work\\a","target":"C:\\work\\b"})"),
+          "omitted overwrite + DefaultOverwrite on -> backend sees true");
+
+    // An explicit flag always wins over the server default, either direction.
+    Check(copyOverwriteSeen(false, R"({"source":"C:\\work\\a","target":"C:\\work\\b","overwrite":true})"),
+          "explicit overwrite:true wins when DefaultOverwrite is off");
+    Check(!copyOverwriteSeen(true, R"({"source":"C:\\work\\a","target":"C:\\work\\b","overwrite":false})"),
+          "explicit overwrite:false wins when DefaultOverwrite is on");
+}
+
 } // namespace
 
 int main()
@@ -1233,6 +1287,10 @@ int main()
     // notifications gated on an opt-in token, and a server stop and a client
     // cancel both aborting an in-flight operation (mcp-spec.md C.5.3).
     RunProgressCancelTable(context);
+
+    // Server default for an omitted overwrite flag; explicit client flags win
+    // (mcp-spec.md C.7 DefaultOverwrite).
+    RunDefaultOverwriteTable(context);
 
     std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "PASS" : "FAILED", g_failures,
                 g_failures == 1 ? "" : "s");

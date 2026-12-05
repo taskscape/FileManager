@@ -42,6 +42,7 @@ struct CMcpConfig
     int PortMode;        // 0 = ephemeral, 1 = fixed Port
     int Port;            // fixed port when PortMode == 1
     int ReadBeyondRoots; // 1 = reads may escape the roots; writes are always confined (C.6.3)
+    int DefaultOverwrite; // default for an omitted fs_copy/fs_move overwrite flag (C.7; 0 = never)
     int AuditMaxKB;      // audit-log rotation threshold in KiB (C.7 AuditMaxKB; 0 = no rotation)
     std::string Roots;   // newline/';'-separated disk roots (C.7 AllowRoots); empty = fail-closed
     std::string AuditPath; // audit-log file (C.7 AuditPath); empty = a writable default is used

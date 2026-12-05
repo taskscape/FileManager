@@ -113,6 +113,11 @@ struct McpEngineContext
     // treats confinement as fail-closed (an empty allowlist), so a mis-wired host
     // can never leave disk operations unconfined.
     const RootAllowlist* policy = nullptr;
+    // Server default for the fs_copy/fs_move "overwrite" flag when the client omits
+    // it (mcp-spec.md C.7 DefaultOverwrite). Defaults false, so an omitted flag
+    // never overwrites unless the host explicitly opts in; an explicit client flag
+    // always wins, and the overwrite guard still requires the effective flag true.
+    bool defaultOverwrite = false;
 };
 
 // Dispatcher seam (host -> engine). The listener calls Dispatch for every frame
