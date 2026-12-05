@@ -141,11 +141,23 @@
            (tools/mcp_ftpops_bridge_probe.cpp); no plug-in PCH. -->
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\bridge\ftpops_marshalled.cpp">
+      <!-- Main-thread marshalling IFtpOps decorator (mcp-spec.md T4.2 / C.4).
+           SDK-free (standard library + engine headers only; the Win32 hop is
+           injected), so the same source compiles into the T4.2 probe
+           (tools/mcp_ftpops_marshalled_probe.cpp). No plug-in PCH. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="..\mcpsrv.cpp">
     </ClCompile>
     <ClCompile Include="..\menu.cpp">
     </ClCompile>
     <ClCompile Include="..\server\listener.cpp">
+    </ClCompile>
+    <ClCompile Include="..\server\main_thread_marshaller.cpp">
+      <!-- Host half of the FTP main-thread hop (mcp-spec.md T4.2 / C.4): a
+           message-only window driven with SendMessageTimeout. Host-only Win32 glue
+           (never in a probe), so it uses the plug-in PCH like listener.cpp. -->
     </ClCompile>
     <ClCompile Include="..\server\security.cpp">
     </ClCompile>
@@ -233,9 +245,13 @@
     </ClInclude>
     <ClInclude Include="..\bridge\ftpops_bridge.h">
     </ClInclude>
+    <ClInclude Include="..\bridge\ftpops_marshalled.h">
+    </ClInclude>
     <ClInclude Include="..\..\ftp\ftpautomation.h">
     </ClInclude>
     <ClInclude Include="..\server\listener.h">
+    </ClInclude>
+    <ClInclude Include="..\server\main_thread_marshaller.h">
     </ClInclude>
     <ClInclude Include="..\server\security.h">
     </ClInclude>

@@ -17,6 +17,7 @@
 
 #include "precomp.h"
 
+#include <functional> // the main-thread runner handed to CMarshalledFtpOps
 #include <string>
 #include <vector>
 
@@ -29,7 +30,9 @@
 #include "server/socket_channel.h" // mcp::CSocketByteChannel (+ mcp::CMcpHttpServer via http_server.h)
 #include "server/fileops_win.h"    // CFileOpsWin
 #include "server/audit.h"          // CMcpAuditLog
+#include "server/main_thread_marshaller.h" // CMainThreadMarshaller (the owning-thread hop)
 #include "bridge/ftpops_bridge.h"  // CFtpOpsBridge
+#include "bridge/ftpops_marshalled.h" // CMarshalledFtpOps (decorator the endpoint sees)
 #include "engine/path_kind.h"      // mcp::ParseRootAllowlist, mcp::RootAllowlist
 
 // ws2_32.lib (sockets) and bcrypt.lib (CNG, via security.cpp) are also added to
@@ -247,7 +250,21 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
     Policy = std::make_unique<mcp::RootAllowlist>(
         mcp::ParseRootAllowlist(params.Roots, params.ReadBeyondRoots));
     FileOps = std::make_unique<CFileOpsWin>(*Policy);
-    FtpOps = std::make_unique<CFtpOpsBridge>();
+    // FTP state (bookmark config, and later the socket pump) is owned by this main
+    // thread, but the endpoint calls IFtpOps on the accept worker. So the real
+    // bridge is only ever invoked through a main-thread hop: the marshaller owns a
+    // message-only window created here on the main thread, and the decorator the
+    // endpoint sees forwards every FTP call across it (mcp-spec.md C.4 / T4.2). If
+    // the hop window cannot be created the decorator simply yields "ftpUnavailable",
+    // so disk operations still come up normally.
+    Marshaller = std::make_unique<CMainThreadMarshaller>(DLLInstance);
+    FtpBridge = std::make_unique<CFtpOpsBridge>();
+    CMainThreadMarshaller* marshaller = Marshaller.get();
+    const unsigned int ftpHopTimeoutMs = 15000; // bounded hop; shutdown returns false, never hangs
+    FtpOps = std::make_unique<CMarshalledFtpOps>(
+        *FtpBridge, [marshaller, ftpHopTimeoutMs](const std::function<void()>& fn) {
+            return marshaller->Run(fn, ftpHopTimeoutMs);
+        });
     const unsigned long long auditMaxBytes =
         (params.AuditMaxKB > 0) ? static_cast<unsigned long long>(params.AuditMaxKB) * 1024ull : 0ull;
     AuditLog = std::make_unique<CMcpAuditLog>(ResolveAuditPath(params.AuditPath), auditMaxBytes,
@@ -266,7 +283,9 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
     {
         Endpoint.reset();
         AuditLog.reset();
-        FtpOps.reset();
+        FtpOps.reset();       // decorator first: it references the marshaller + bridge below
+        Marshaller.reset();
+        FtpBridge.reset();
         FileOps.reset();
         Policy.reset();
         CloseListenSocket();
@@ -314,10 +333,16 @@ void CMcpServer::Stop(BOOL force)
     EnterCriticalSection(&CS);
     // The worker has fully exited (KillThread joined it), so the accept loop no
     // longer touches the endpoint; tear it down before the backends/policy/audit
-    // sink it points at (reverse of the build order in Start).
+    // sink it points at (reverse of the build order in Start). The marshalling
+    // decorator is released before the marshaller and real bridge it references,
+    // and the marshaller's window is destroyed here on the main thread that created
+    // it. Because the worker is already joined, no in-flight hop can target the
+    // window as it is destroyed.
     Endpoint.reset();
     AuditLog.reset();
     FtpOps.reset();
+    Marshaller.reset();
+    FtpBridge.reset();
     FileOps.reset();
     Policy.reset();
     CloseListenSocket();

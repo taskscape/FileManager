@@ -185,6 +185,16 @@ jobs:
         # (mcp-spec.md C.6.4).
         run: .\tools\test-mcp-audit.ps1 -Architecture x64
 
+      - name: Exercise MCP main-thread marshalling IFtpOps decorator (T4.2)
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: the decorator that hops every FTP
+        # call onto the plug-in's owning thread builds SDK-free (PCH=NotUsing, both
+        # char signednesses) and is driven against a fake inner + injected runner
+        # (mcp-spec.md C.4). x64-only like the audit/socket probes above: it wraps the
+        # plain C++ mcp::IFtpOps seam and has no x86 __stdcall surface of its own --
+        # that ABI is already gated on both architectures by the FTP-ops bridge step.
+        run: .\tools\test-mcp-ftpops-marshalled.ps1 -Architecture x64
+
       - name: Exercise MCP Server FTP automation interface resolution (T0.4)
         # Runs in BOTH matrix jobs, unlike the x64-only probes above: the
         # GetFTPAutomationInterface export name is .def-mapped over an x86

@@ -37,6 +37,8 @@
 // them.
 class CFileOpsWin;
 class CFtpOpsBridge;
+class CMarshalledFtpOps;      // main-thread hop decorator the endpoint actually sees (T4.2)
+class CMainThreadMarshaller;  // host half of the hop (message-only window)
 class CMcpAuditLog;
 namespace mcp
 {
@@ -121,11 +123,15 @@ private:
 
     // Built on Start, destroyed on Stop after the accept worker has joined, so the
     // worker only ever touches a fully-built endpoint. Declared after the fields
-    // above and in dependency order (Policy <- FileOps, then Endpoint) so member
-    // teardown destroys the endpoint before the backends/policy it points at.
+    // above and in dependency order so member teardown destroys each object before
+    // the ones it points at: the endpoint before the marshalling FtpOps wrapper,
+    // that wrapper before the real bridge and the marshaller it references, and the
+    // backends before the policy they confine against.
     std::unique_ptr<mcp::RootAllowlist> Policy;     // confinement roots for this run
     std::unique_ptr<CFileOpsWin> FileOps;           // disk/UNC backend over Policy
-    std::unique_ptr<CFtpOpsBridge> FtpOps;          // FTP backend (ftpUnavailable w/o ftp.spl)
+    std::unique_ptr<CMainThreadMarshaller> Marshaller;  // owning-thread hop for FTP ops (T4.2)
+    std::unique_ptr<CFtpOpsBridge> FtpBridge;       // real FTP backend, only ever called on the main thread
+    std::unique_ptr<CMarshalledFtpOps> FtpOps;      // decorator (hops to the main thread) the endpoint sees
     std::unique_ptr<CMcpAuditLog> AuditLog;         // rotating audit sink the endpoint records to
     std::unique_ptr<mcp::CMcpHttpServer> Endpoint;  // HTTP/MCP endpoint the worker serves
 };

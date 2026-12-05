@@ -1155,6 +1155,14 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-audit.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-mcp-audit.ps1 ($architecture)"
+    # MCP main-thread marshalling IFtpOps decorator (mcp-spec.md T4.2 / C.4): the
+    # decorator that hops every FTP call onto the plug-in's owning thread builds as
+    # mcpsrv.spl does (PCH=NotUsing, both char signednesses) and is driven against a
+    # fake inner + injected runner (forwarding, exactly-once hop, and the
+    # ftpUnavailable fallback when the hop fails during shutdown).
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-ftpops-marshalled.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-mcp-ftpops-marshalled.ps1 ($architecture)"
 }
 
 $cmarkSkipReason = $null
