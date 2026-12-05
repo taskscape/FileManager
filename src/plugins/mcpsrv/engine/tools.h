@@ -9,14 +9,17 @@
 //
 // MCP tool registry and dispatch for the protocol engine (mcp-spec.md C.3.3).
 // `BuildToolsListResult` returns the catalogue with JSON Schemas for a
-// `tools/list` reply; `DispatchToolCall` validates the minimum a tool needs,
-// runs it against the host seams, and returns an MCP tool result.
+// `tools/list` reply; `DispatchToolCall` resolves the tool, validates its
+// arguments against that same catalogue schema, and (when valid) runs it against
+// the host seams, returning an MCP tool result.
 //
-// T0.2 scope: the catalogue is complete, but only the non-progress tools the
-// acceptance exchange exercises are wired to the seams (fs_list, fs_stat,
-// fs_mkdir, ftp_list_bookmarks, ftp_open, ftp_list). The progress-bearing
-// transfer and delete tools return a tool-level `notImplemented` result.
-// TODO(T1.3): full JSON-Schema argument validation. TODO(T2.1): wire
+// T1.3 scope: the catalogue is the single authoritative registry — tools/list
+// and the tools/call argument validator read the same schemas — and every
+// tools/call is schema-validated before dispatch (unknown tool -> -32601,
+// schema-invalid arguments -> -32602, C.3.5). Only the non-progress tools are
+// wired to the seams (fs_list, fs_stat, fs_mkdir, ftp_list_bookmarks, ftp_open,
+// ftp_list); the progress-bearing transfer and delete tools are still validated
+// but return a tool-level `notImplemented` result. TODO(T2.1): wire
 // fs_copy/fs_move/fs_delete to IFileOps with progress. TODO(T3.2): wire the
 // ftp transfer/delete tools to IFtpOps.
 //

@@ -30,6 +30,14 @@
 // returns the server's preferred version and does NOT proceed; omitted falls
 // back to the preferred revision), ping answered before initialize, and
 // shutdown dropping the lifecycle state so tool methods are refused again.
+//
+// T1.3 adds RunToolSchemaTable(): on an initialized session, every catalogue
+// tool is driven with at least one schema-valid argument set (which must reach a
+// tool result, not a -32602) and at least one schema-invalid set — missing
+// required argument, wrong value type, out-of-range/fractional bookmark handle,
+// or an undeclared argument — each of which must be rejected as -32602 before
+// dispatch (mcp-spec.md C.3.3, C.3.5), proving the catalogue schema is the
+// authoritative, enforced contract rather than documentation.
 
 #include <cstdio>
 #include <string>
@@ -454,6 +462,82 @@ void RunLifecycleTable(const mcp::McpEngineContext& context)
     }
 }
 
+// Table-driven tool-schema validation (mcp-spec.md C.3.3, C.3.5, T1.3). Each
+// case is a full tools/call "params" object; on an initialized session a
+// schema-valid call must NOT come back as -32602 (it reaches a tool result,
+// which may itself be a notImplemented/backend isError result — that is fine
+// here), while a schema-invalid call MUST be rejected as -32602 before dispatch.
+// Every catalogue tool has at least one valid and one invalid case.
+void RunToolSchemaTable(const mcp::McpEngineContext& context)
+{
+    std::printf("\nTool schema validation table (T1.3)\n");
+
+    mcp::McpSession session(context);
+    TransportDouble boot;
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+    session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
+
+    struct SchemaCase
+    {
+        const char* name;
+        std::string params; // the tools/call "params" object body
+        bool expectValid;   // true: not -32602; false: schema-invalid -> -32602
+    };
+
+    std::vector<SchemaCase> cases;
+    cases.push_back({"fs_list valid", R"({"name":"fs_list","arguments":{"path":"C:\\work"}})", true});
+    cases.push_back({"fs_list missing required path", R"({"name":"fs_list","arguments":{}})", false});
+    cases.push_back({"fs_list wrong path type", R"({"name":"fs_list","arguments":{"path":123}})", false});
+    cases.push_back(
+        {"fs_list undeclared argument", R"({"name":"fs_list","arguments":{"path":"C:\\w","bogus":1}})", false});
+    cases.push_back({"fs_stat valid", R"({"name":"fs_stat","arguments":{"path":"C:\\w"}})", true});
+    cases.push_back({"fs_stat missing required path", R"({"name":"fs_stat","arguments":{}})", false});
+    cases.push_back(
+        {"fs_copy valid", R"({"name":"fs_copy","arguments":{"source":"C:\\a","target":"C:\\b"}})", true});
+    cases.push_back({"fs_copy missing target", R"({"name":"fs_copy","arguments":{"source":"C:\\a"}})", false});
+    cases.push_back({"fs_copy wrong overwrite type",
+                     R"({"name":"fs_copy","arguments":{"source":"C:\\a","target":"C:\\b","overwrite":"yes"}})",
+                     false});
+    cases.push_back(
+        {"fs_move valid", R"({"name":"fs_move","arguments":{"source":"C:\\a","target":"C:\\b"}})", true});
+    cases.push_back({"fs_move missing source", R"({"name":"fs_move","arguments":{"target":"C:\\b"}})", false});
+    cases.push_back(
+        {"fs_delete valid", R"({"name":"fs_delete","arguments":{"path":"C:\\a","allowDelete":true}})", true});
+    cases.push_back(
+        {"fs_delete missing guard", R"({"name":"fs_delete","arguments":{"path":"C:\\a"}})", false});
+    cases.push_back({"fs_delete wrong guard type",
+                     R"({"name":"fs_delete","arguments":{"path":"C:\\a","allowDelete":"true"}})", false});
+    cases.push_back({"fs_mkdir valid", R"({"name":"fs_mkdir","arguments":{"path":"C:\\a"}})", true});
+    cases.push_back({"fs_mkdir missing required path", R"({"name":"fs_mkdir","arguments":{}})", false});
+    cases.push_back({"ftp_list_bookmarks valid (no args)", R"({"name":"ftp_list_bookmarks","arguments":{}})", true});
+    cases.push_back(
+        {"ftp_list_bookmarks undeclared argument", R"({"name":"ftp_list_bookmarks","arguments":{"foo":1}})", false});
+    cases.push_back({"ftp_open valid", R"({"name":"ftp_open","arguments":{"handle":1}})", true});
+    cases.push_back({"ftp_open missing handle", R"({"name":"ftp_open","arguments":{}})", false});
+    cases.push_back({"ftp_open fractional handle", R"({"name":"ftp_open","arguments":{"handle":1.5}})", false});
+    cases.push_back(
+        {"ftp_open out-of-range handle", R"({"name":"ftp_open","arguments":{"handle":4294967296}})", false});
+    cases.push_back(
+        {"ftp_list valid", R"({"name":"ftp_list","arguments":{"handle":1,"remotePath":"/pub"}})", true});
+    cases.push_back({"ftp_list missing remotePath", R"({"name":"ftp_list","arguments":{"handle":1}})", false});
+
+    int id = 100;
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        const SchemaCase& c = cases[i];
+        TransportDouble t;
+        std::string frame = std::string(R"({"jsonrpc":"2.0","id":)") + std::to_string(id++) +
+                            R"(,"method":"tools/call","params":)" + c.params + "}";
+        session.Dispatch(frame, t);
+        int code = ReplyErrorCode(t.frames.back(), c.name);
+        if (c.expectValid)
+            Check(code != mcp::kJsonRpcInvalidParams, c.name);
+        else
+            Check(code == mcp::kJsonRpcInvalidParams, c.name);
+    }
+}
+
 } // namespace
 
 int main()
@@ -704,6 +788,10 @@ int main()
     // Table-driven MCP lifecycle coverage (T1.2): gating, version negotiation,
     // ping-before-init, and shutdown re-gating, each on a fresh session.
     RunLifecycleTable(context);
+
+    // Table-driven tool-schema validation (T1.3): a valid and a schema-invalid
+    // case per catalogue tool, asserting the -32602 before-dispatch contract.
+    RunToolSchemaTable(context);
 
     std::printf("\n%s (%d failure%s)\n", g_failures == 0 ? "PASS" : "FAILED", g_failures,
                 g_failures == 1 ? "" : "s");

@@ -8,6 +8,14 @@
 // This is a part of the File Manager SDK library.
 //
 // MCP tool registry and dispatch (mcp-spec.md C.3.3), declared in tools.h.
+//
+// T1.3: the catalogue is the single authoritative registry. `tools/list` is
+// built from it, and `tools/call` resolves the tool and validates its arguments
+// against the tool's own advertised JSON Schema BEFORE any handler runs — an
+// unknown tool is -32601 and schema-invalid arguments are -32602 (C.3.5),
+// decided in one place rather than by ad-hoc per-handler checks that could drift
+// from the published schema.
+//
 // Engine invariant (T0.2): standard library only, and no dependence on `char`
 // signedness.
 //
@@ -18,6 +26,8 @@
 #include "path_kind.h"
 
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace mcp
 {
@@ -36,8 +46,9 @@ const char* PathKindName(PathKind kind)
 }
 
 // --- JSON Schema fragment builders -------------------------------------------
-// Minimal JSON Schema objects for the catalogue. TODO(T1.3): these become the
-// authoritative schemas the dispatcher validates every argument against.
+// These build the catalogue's input schemas. As of T1.3 they are authoritative:
+// DispatchToolCall validates every argument object against them before dispatch,
+// so a schema here is a contract, not documentation.
 
 JsonValue StringProp(const std::string& description)
 {
@@ -63,6 +74,19 @@ JsonValue IntProp(const std::string& description)
     return p;
 }
 
+// An integer property bounded to [minimum, maximum]. The bookmark handle uses it
+// so a value that cannot name a real saved host (fractional, or outside the
+// handle's integer width) is rejected as -32602 during validation, never
+// silently narrowed onto a *different* host and its stored credentials at
+// dispatch (mcp-spec.md D-05, C.3.5).
+JsonValue IntPropRanged(const std::string& description, long long minimum, long long maximum)
+{
+    JsonValue p = IntProp(description);
+    p.Set("minimum", JsonValue::Int(minimum));
+    p.Set("maximum", JsonValue::Int(maximum));
+    return p;
+}
+
 JsonValue ObjectSchema(JsonValue properties, JsonValue required)
 {
     JsonValue schema = JsonValue::Object();
@@ -70,6 +94,10 @@ JsonValue ObjectSchema(JsonValue properties, JsonValue required)
     schema.Set("properties", properties);
     if (required.Size() > 0)
         schema.Set("required", required);
+    // Strict catalogue (T1.3, defence in depth per D-07): an argument the schema
+    // does not declare is a client mistake on a security-sensitive surface, so it
+    // is rejected rather than ignored. The validator reads this flag.
+    schema.Set("additionalProperties", JsonValue::Bool(false));
     return schema;
 }
 
@@ -88,6 +116,201 @@ JsonValue ToolEntry(const std::string& name, const std::string& description, Jso
     t.Set("description", JsonValue::Str(description));
     t.Set("inputSchema", inputSchema);
     return t;
+}
+
+// --- Authoritative tool catalogue (registry) ---------------------------------
+// One immutable record per MCP tool. Both `tools/list` and the `tools/call`
+// argument validator read this list, so the advertised schema and the validated
+// contract are the same object and cannot drift (T1.3).
+
+struct ToolDef
+{
+    std::string name;
+    std::string description;
+    JsonValue schema;
+};
+
+const std::vector<ToolDef>& ToolCatalogue()
+{
+    // Built once on first use and never mutated; the engine reads it from the
+    // dispatcher (which may run on a worker thread), and a const immutable value
+    // is safe to share. Initialization is not before main(), so there is no
+    // static-initialization-order concern.
+    static const std::vector<ToolDef> catalogue = [] {
+        // A bookmark handle is a BookmarkHandle (int); bound the schema to that
+        // integer width so an out-of-range value is a validation error (D-05).
+        const long long handleMin = static_cast<long long>((std::numeric_limits<BookmarkHandle>::min)());
+        const long long handleMax = static_cast<long long>((std::numeric_limits<BookmarkHandle>::max)());
+
+        std::vector<ToolDef> c;
+
+        {
+            JsonValue props = JsonValue::Object();
+            props.Set("path", StringProp("disk, UNC, or ftp: path to list"));
+            props.Set("glob", StringProp("optional name filter"));
+            props.Set("maxEntries", IntProp("optional cap on returned entries"));
+            c.push_back({"fs_list", "List a directory on a disk, UNC, or ftp path.",
+                         ObjectSchema(props, RequiredList({"path"}))});
+        }
+        {
+            JsonValue props = JsonValue::Object();
+            props.Set("path", StringProp("disk, UNC, or ftp: path to stat"));
+            c.push_back({"fs_stat", "Read metadata for a single item.",
+                         ObjectSchema(props, RequiredList({"path"}))});
+        }
+        {
+            JsonValue props = JsonValue::Object();
+            props.Set("source", StringProp("source path (any kind)"));
+            props.Set("target", StringProp("target path (any kind)"));
+            props.Set("overwrite", BoolProp("overwrite an existing target (default false)"));
+            c.push_back({"fs_copy", "Copy a file; disk<->ftp is a transfer.",
+                         ObjectSchema(props, RequiredList({"source", "target"}))});
+        }
+        {
+            JsonValue props = JsonValue::Object();
+            props.Set("source", StringProp("source path (any kind)"));
+            props.Set("target", StringProp("target path (any kind)"));
+            props.Set("overwrite", BoolProp("overwrite an existing target (default false)"));
+            c.push_back({"fs_move", "Move a file; cross-volume/kind is copy+delete.",
+                         ObjectSchema(props, RequiredList({"source", "target"}))});
+        }
+        {
+            JsonValue props = JsonValue::Object();
+            props.Set("path", StringProp("path to delete"));
+            props.Set("recursive", BoolProp("recurse into directories (default false)"));
+            props.Set("allowDelete", BoolProp("must be true to proceed (guard)"));
+            c.push_back({"fs_delete", "Delete a file or directory (guarded).",
+                         ObjectSchema(props, RequiredList({"path", "allowDelete"}))});
+        }
+        {
+            JsonValue props = JsonValue::Object();
+            props.Set("path", StringProp("disk path to create"));
+            c.push_back({"fs_mkdir", "Create a directory, including intermediates.",
+                         ObjectSchema(props, RequiredList({"path"}))});
+        }
+        {
+            JsonValue props = JsonValue::Object();
+            c.push_back({"ftp_list_bookmarks", "List saved FTP hosts (never returns a password).",
+                         ObjectSchema(props, RequiredList({}))});
+        }
+        {
+            JsonValue props = JsonValue::Object();
+            props.Set("handle", IntPropRanged("bookmark handle from ftp_list_bookmarks", handleMin, handleMax));
+            c.push_back({"ftp_open", "Open a saved FTP host using stored credentials.",
+                         ObjectSchema(props, RequiredList({"handle"}))});
+        }
+        {
+            JsonValue props = JsonValue::Object();
+            props.Set("handle", IntPropRanged("bookmark handle from ftp_list_bookmarks", handleMin, handleMax));
+            props.Set("remotePath", StringProp("remote directory to list"));
+            c.push_back({"ftp_list", "List a remote directory on a saved FTP host.",
+                         ObjectSchema(props, RequiredList({"handle", "remotePath"}))});
+        }
+
+        return c;
+    }();
+    return catalogue;
+}
+
+const ToolDef* FindTool(const std::string& name)
+{
+    for (const ToolDef& def : ToolCatalogue())
+    {
+        if (def.name == name)
+            return &def;
+    }
+    return nullptr;
+}
+
+// --- Schema-driven argument validation (T1.3) --------------------------------
+// A bounded JSON-Schema subset sufficient for the catalogue: an object schema
+// with typed, optionally-required properties, optional integer bounds, and no
+// additional members. It never recurses into nested object/array item schemas
+// (the catalogue has none), so it cannot be driven to over-recurse by input.
+
+bool TypeMatches(const std::string& expected, const JsonValue& value)
+{
+    if (expected == "string") return value.IsString();
+    if (expected == "integer") return value.Type() == JsonType::Int; // reject reals and bools
+    if (expected == "number") return value.IsNumber();
+    if (expected == "boolean") return value.IsBool();
+    if (expected == "array") return value.IsArray();
+    if (expected == "object") return value.IsObject();
+    return true; // an unconstrained type accepts any value
+}
+
+// Validates `args` against a catalogue `schema`. Returns false and a
+// human-readable reason on the first violation; the caller maps that to -32602.
+bool ValidateArguments(const JsonValue& schema, const JsonValue& args, std::string& error)
+{
+    // Catalogue schemas are object schemas; arguments arrive as an object (the
+    // session substitutes an empty object for an omitted "arguments"). Anything
+    // else (e.g. "arguments": 42) is schema-invalid, not a silent empty object.
+    if (!args.IsObject())
+    {
+        error = "arguments must be a JSON object";
+        return false;
+    }
+
+    const JsonValue* properties = schema.Find("properties");
+    const JsonValue* required = schema.Find("required");
+
+    // Every required property must be present.
+    if (required != nullptr && required->IsArray())
+    {
+        for (size_t i = 0; i < required->Size(); ++i)
+        {
+            const JsonValue& name = required->At(i);
+            if (name.IsString() && args.Find(name.AsString()) == nullptr)
+            {
+                error = "missing required argument \"" + name.AsString() + "\"";
+                return false;
+            }
+        }
+    }
+
+    bool allowAdditional = false;
+    const JsonValue* additional = schema.Find("additionalProperties");
+    if (additional != nullptr && additional->IsBool())
+        allowAdditional = additional->AsBool();
+
+    for (const std::pair<std::string, JsonValue>& member : args.Members())
+    {
+        const std::string& key = member.first;
+        const JsonValue* propSchema = properties != nullptr ? properties->Find(key) : nullptr;
+        if (propSchema == nullptr)
+        {
+            if (!allowAdditional)
+            {
+                error = "unknown argument \"" + key + "\"";
+                return false;
+            }
+            continue; // an additional property, permitted and unconstrained
+        }
+
+        const JsonValue* type = propSchema->Find("type");
+        if (type != nullptr && type->IsString())
+        {
+            if (!TypeMatches(type->AsString(), member.second))
+            {
+                error = "argument \"" + key + "\" must be of type " + type->AsString();
+                return false;
+            }
+            if (type->AsString() == "integer" && member.second.Type() == JsonType::Int)
+            {
+                long long n = member.second.AsInt();
+                const JsonValue* minimum = propSchema->Find("minimum");
+                const JsonValue* maximum = propSchema->Find("maximum");
+                if ((minimum != nullptr && minimum->Type() == JsonType::Int && n < minimum->AsInt()) ||
+                    (maximum != nullptr && maximum->Type() == JsonType::Int && n > maximum->AsInt()))
+                {
+                    error = "argument \"" + key + "\" is out of range";
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 // --- Result serialization ----------------------------------------------------
@@ -170,47 +393,21 @@ ToolCallOutcome ProtocolError(int code, const std::string& message)
     return o;
 }
 
-// Reads a required string argument. On absence/wrong-type sets a -32602 outcome.
-bool RequireString(const JsonValue& args, const char* key, std::string& out, ToolCallOutcome& err)
+// Reads an argument the schema has already validated. DispatchToolCall validates
+// every argument object against the tool schema before a handler runs, so these
+// never fail for a dispatched call; the fallbacks only keep a mis-wired direct
+// call from dereferencing a missing field rather than returning a default.
+const std::string& ArgString(const JsonValue& args, const char* key)
 {
+    static const std::string kEmpty;
     const JsonValue* v = args.IsObject() ? args.Find(key) : nullptr;
-    if (v == nullptr || !v->IsString())
-    {
-        err = ProtocolError(kJsonRpcInvalidParams,
-                            std::string("missing or non-string argument \"") + key + "\"");
-        return false;
-    }
-    out = v->AsString();
-    return true;
+    return (v != nullptr && v->IsString()) ? v->AsString() : kEmpty;
 }
 
-// Reads a required bookmark handle. A handle MUST be a JSON integer that fits in
-// BookmarkHandle: a real would let AsInt truncate (1.9 -> 1) and an out-of-range
-// value would narrow, either way aliasing a *different* saved host and its stored
-// credentials — so both are -32602 (mcp-spec.md D-05, C.3.5). The (min)()/(max)()
-// parenthesization defuses any min/max macro, though the SDK-free engine defines
-// none. TODO(T1.3): fold into the authoritative JSON-Schema argument validation.
-bool RequireHandle(const JsonValue& args, const char* key, BookmarkHandle& out,
-                   ToolCallOutcome& err)
+BookmarkHandle ArgHandle(const JsonValue& args, const char* key)
 {
     const JsonValue* v = args.IsObject() ? args.Find(key) : nullptr;
-    if (v == nullptr || v->Type() != JsonType::Int)
-    {
-        err = ProtocolError(kJsonRpcInvalidParams,
-                            std::string("argument \"") + key + "\" must be an integer handle");
-        return false;
-    }
-    long long raw = v->AsInt();
-    const long long lo = static_cast<long long>((std::numeric_limits<BookmarkHandle>::min)());
-    const long long hi = static_cast<long long>((std::numeric_limits<BookmarkHandle>::max)());
-    if (raw < lo || raw > hi)
-    {
-        err = ProtocolError(kJsonRpcInvalidParams,
-                            std::string("argument \"") + key + "\" is out of range");
-        return false;
-    }
-    out = static_cast<BookmarkHandle>(raw);
-    return true;
+    return (v != nullptr && v->Type() == JsonType::Int) ? static_cast<BookmarkHandle>(v->AsInt()) : 0;
 }
 
 void Audit(McpEngineContext& ctx, const std::string& tool, const std::string& outcome,
@@ -230,13 +427,14 @@ void Audit(McpEngineContext& ctx, const std::string& tool, const std::string& ou
 }
 
 // --- Individual tool handlers ------------------------------------------------
+// Each handler runs only after DispatchToolCall has validated its arguments
+// against the tool schema, so required arguments are present, correctly typed,
+// and in range; the handlers therefore read arguments directly and spend their
+// checks on semantics (path kind, backend availability) rather than shape.
 
 ToolCallOutcome DoFsList(const JsonValue& args, McpEngineContext& ctx)
 {
-    ToolCallOutcome err;
-    std::string path;
-    if (!RequireString(args, "path", path, err))
-        return err;
+    const std::string& path = ArgString(args, "path");
     PathSpec spec = MakePathSpec(path);
     if (spec.kind == PathKind::Unknown)
     {
@@ -272,10 +470,7 @@ ToolCallOutcome DoFsList(const JsonValue& args, McpEngineContext& ctx)
 
 ToolCallOutcome DoFsStat(const JsonValue& args, McpEngineContext& ctx)
 {
-    ToolCallOutcome err;
-    std::string path;
-    if (!RequireString(args, "path", path, err))
-        return err;
+    const std::string& path = ArgString(args, "path");
     PathSpec spec = MakePathSpec(path);
     if (spec.kind == PathKind::Unknown)
     {
@@ -310,10 +505,7 @@ ToolCallOutcome DoFsStat(const JsonValue& args, McpEngineContext& ctx)
 
 ToolCallOutcome DoFsMkdir(const JsonValue& args, McpEngineContext& ctx)
 {
-    ToolCallOutcome err;
-    std::string path;
-    if (!RequireString(args, "path", path, err))
-        return err;
+    const std::string& path = ArgString(args, "path");
     PathSpec spec = MakePathSpec(path);
     if (spec.kind != PathKind::Disk)
     {
@@ -356,10 +548,7 @@ ToolCallOutcome DoFtpListBookmarks(McpEngineContext& ctx)
 
 ToolCallOutcome DoFtpOpen(const JsonValue& args, McpEngineContext& ctx)
 {
-    ToolCallOutcome err;
-    BookmarkHandle handle = 0;
-    if (!RequireHandle(args, "handle", handle, err))
-        return err;
+    BookmarkHandle handle = ArgHandle(args, "handle");
     if (ctx.ftpOps == nullptr)
         return Ok(ErrorResult("ftpUnavailable", "the FTP plug-in is not available"));
     OpenResult r = ctx.ftpOps->Open(handle);
@@ -379,13 +568,8 @@ ToolCallOutcome DoFtpOpen(const JsonValue& args, McpEngineContext& ctx)
 
 ToolCallOutcome DoFtpList(const JsonValue& args, McpEngineContext& ctx)
 {
-    ToolCallOutcome err;
-    BookmarkHandle handle = 0;
-    if (!RequireHandle(args, "handle", handle, err))
-        return err;
-    std::string remotePath;
-    if (!RequireString(args, "remotePath", remotePath, err))
-        return err;
+    BookmarkHandle handle = ArgHandle(args, "handle");
+    const std::string& remotePath = ArgString(args, "remotePath");
     if (ctx.ftpOps == nullptr)
         return Ok(ErrorResult("ftpUnavailable", "the FTP plug-in is not available"));
     ListResult r = ctx.ftpOps->List(handle, remotePath);
@@ -403,9 +587,11 @@ ToolCallOutcome DoFtpList(const JsonValue& args, McpEngineContext& ctx)
     return Ok(SuccessResult("listed " + std::to_string(r.entries.size()) + " entries", structured));
 }
 
-// A tool whose seam call carries IMcpProgress is not wired for T0.2. It still
-// appears in the catalogue so a client sees the full surface, but calling it
-// returns a tool-level notImplemented result. TODO(T2.1)/TODO(T3.2): implement.
+// A tool whose seam call carries IMcpProgress is not wired yet. It still appears
+// in the catalogue so a client sees the full surface, and its arguments are
+// still schema-validated (T1.3) before this runs — so a client learns a missing
+// guard or a bad path is invalid now, not only once the op lands. TODO(T2.1)/
+// TODO(T3.2): implement against IFileOps/IFtpOps with progress.
 ToolCallOutcome DoNotImplemented(const std::string& tool, McpEngineContext& ctx)
 {
     Audit(ctx, tool, "notImplemented", "");
@@ -416,71 +602,11 @@ ToolCallOutcome DoNotImplemented(const std::string& tool, McpEngineContext& ctx)
 
 JsonValue BuildToolsListResult()
 {
+    // Emit the authoritative catalogue so tools/list and the argument validator
+    // can never advertise and enforce different schemas (T1.3).
     JsonValue tools = JsonValue::Array();
-
-    {
-        JsonValue props = JsonValue::Object();
-        props.Set("path", StringProp("disk, UNC, or ftp: path to list"));
-        props.Set("glob", StringProp("optional name filter"));
-        props.Set("maxEntries", IntProp("optional cap on returned entries"));
-        tools.Push(ToolEntry("fs_list", "List a directory on a disk, UNC, or ftp path.",
-                             ObjectSchema(props, RequiredList({"path"}))));
-    }
-    {
-        JsonValue props = JsonValue::Object();
-        props.Set("path", StringProp("disk, UNC, or ftp: path to stat"));
-        tools.Push(ToolEntry("fs_stat", "Read metadata for a single item.",
-                             ObjectSchema(props, RequiredList({"path"}))));
-    }
-    {
-        JsonValue props = JsonValue::Object();
-        props.Set("source", StringProp("source path (any kind)"));
-        props.Set("target", StringProp("target path (any kind)"));
-        props.Set("overwrite", BoolProp("overwrite an existing target (default false)"));
-        tools.Push(ToolEntry("fs_copy", "Copy a file; disk<->ftp is a transfer.",
-                             ObjectSchema(props, RequiredList({"source", "target"}))));
-    }
-    {
-        JsonValue props = JsonValue::Object();
-        props.Set("source", StringProp("source path (any kind)"));
-        props.Set("target", StringProp("target path (any kind)"));
-        props.Set("overwrite", BoolProp("overwrite an existing target (default false)"));
-        tools.Push(ToolEntry("fs_move", "Move a file; cross-volume/kind is copy+delete.",
-                             ObjectSchema(props, RequiredList({"source", "target"}))));
-    }
-    {
-        JsonValue props = JsonValue::Object();
-        props.Set("path", StringProp("path to delete"));
-        props.Set("recursive", BoolProp("recurse into directories (default false)"));
-        props.Set("allowDelete", BoolProp("must be true to proceed (guard)"));
-        tools.Push(ToolEntry("fs_delete", "Delete a file or directory (guarded).",
-                             ObjectSchema(props, RequiredList({"path", "allowDelete"}))));
-    }
-    {
-        JsonValue props = JsonValue::Object();
-        props.Set("path", StringProp("disk path to create"));
-        tools.Push(ToolEntry("fs_mkdir", "Create a directory, including intermediates.",
-                             ObjectSchema(props, RequiredList({"path"}))));
-    }
-    {
-        JsonValue props = JsonValue::Object();
-        tools.Push(ToolEntry("ftp_list_bookmarks",
-                             "List saved FTP hosts (never returns a password).",
-                             ObjectSchema(props, RequiredList({}))));
-    }
-    {
-        JsonValue props = JsonValue::Object();
-        props.Set("handle", IntProp("bookmark handle from ftp_list_bookmarks"));
-        tools.Push(ToolEntry("ftp_open", "Open a saved FTP host using stored credentials.",
-                             ObjectSchema(props, RequiredList({"handle"}))));
-    }
-    {
-        JsonValue props = JsonValue::Object();
-        props.Set("handle", IntProp("bookmark handle from ftp_list_bookmarks"));
-        props.Set("remotePath", StringProp("remote directory to list"));
-        tools.Push(ToolEntry("ftp_list", "List a remote directory on a saved FTP host.",
-                             ObjectSchema(props, RequiredList({"handle", "remotePath"}))));
-    }
+    for (const ToolDef& def : ToolCatalogue())
+        tools.Push(ToolEntry(def.name, def.description, def.schema));
 
     JsonValue result = JsonValue::Object();
     result.Set("tools", tools);
@@ -490,7 +616,18 @@ JsonValue BuildToolsListResult()
 ToolCallOutcome DispatchToolCall(const std::string& name, const JsonValue& arguments,
                                  McpEngineContext& ctx)
 {
-    // Unknown tool is a transport-level error, not a tool result (C.3.5).
+    // The catalogue is the registry (T1.3): an unknown tool is a transport-level
+    // -32601, and a known tool's arguments are validated against its advertised
+    // schema before any handler runs, so schema-invalid input is a uniform -32602
+    // (C.3.5) decided here rather than inside each handler.
+    const ToolDef* def = FindTool(name);
+    if (def == nullptr)
+        return ProtocolError(kJsonRpcMethodNotFound, "unknown tool: " + name);
+
+    std::string validationError;
+    if (!ValidateArguments(def->schema, arguments, validationError))
+        return ProtocolError(kJsonRpcInvalidParams, validationError);
+
     if (name == "fs_list")
         return DoFsList(arguments, ctx);
     if (name == "fs_stat")
@@ -506,7 +643,9 @@ ToolCallOutcome DispatchToolCall(const std::string& name, const JsonValue& argum
     if (name == "fs_copy" || name == "fs_move" || name == "fs_delete")
         return DoNotImplemented(name, ctx);
 
-    return ProtocolError(kJsonRpcMethodNotFound, "unknown tool: " + name);
+    // A tool in the catalogue but missing a handler branch is an internal wiring
+    // error, not a client error, and must not masquerade as an unknown tool.
+    return ProtocolError(kJsonRpcInternalError, "tool has no handler: " + name);
 }
 
 } // namespace mcp
