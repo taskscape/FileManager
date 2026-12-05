@@ -1148,6 +1148,15 @@ foreach ($architecture in @('x64', 'x86')) {
     Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-http-socket.ps1' `
         -ScriptArguments @('-Architecture', $architecture) `
         -DisplayName "tools\test-mcp-http-socket.ps1 ($architecture)"
+    # MCP stdio proxy end-to-end (mcp-spec.md T5.1 / D-02): mcpsrv-stdio.exe bridges
+    # a stdio-only MCP client to the loopback HTTP endpoint. Its single translation
+    # unit is built and driven as a REAL child process -- a full initialize ->
+    # notifications/initialized -> tools/call session over its stdin/stdout against
+    # the real server stack on 127.0.0.1 -- proving it forwards framed messages and
+    # echoes the Mcp-Session-Id so the tool call lands on the initialized session.
+    Invoke-WindowsPowerShellScript -RelativePath 'tools\test-mcp-stdio-proxy.ps1' `
+        -ScriptArguments @('-Architecture', $architecture) `
+        -DisplayName "tools\test-mcp-stdio-proxy.ps1 ($architecture)"
     # MCP audit log (mcp-spec.md T4.4 / C.6.4): the rotating append-only sink the
     # endpoint records every tool call to builds as mcpsrv.spl does (PCH=NotUsing,
     # both char signednesses) and is exercised against a real temp log file (record

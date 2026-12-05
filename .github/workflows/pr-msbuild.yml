@@ -177,6 +177,18 @@ jobs:
         # gated on both architectures by the FTP-ops bridge step below.
         run: .\tools\test-mcp-http-socket.ps1 -Architecture x64
 
+      - name: Exercise MCP stdio proxy end-to-end (T5.1)
+        if: matrix.platform == 'x64'
+        # Same invocation as scripts/runtests.ps1: mcpsrv-stdio.exe (the stdio->
+        # loopback-HTTP proxy) is built and driven as a real child process through a
+        # full initialize -> notifications/initialized -> tools/call session over its
+        # stdin/stdout against the real server stack on 127.0.0.1, proving it forwards
+        # framed messages and echoes the Mcp-Session-Id (mcp-spec.md T5.1 / D-02).
+        # x64-only like the loopback-socket probe above: the x86 __stdcall surface the
+        # server stack links (the FTP bridge/resolver vtable) is already gated on both
+        # architectures by the FTP-ops bridge step below.
+        run: .\tools\test-mcp-stdio-proxy.ps1 -Architecture x64
+
       - name: Exercise MCP audit log (T4.4)
         if: matrix.platform == 'x64'
         # Same invocation as scripts/runtests.ps1: the rotating append-only audit
