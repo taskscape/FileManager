@@ -269,6 +269,8 @@
     </ClInclude>
     <ClInclude Include="..\ftpautomation.h">
     </ClInclude>
+    <ClInclude Include="..\ftpbookmark_map.h">
+    </ClInclude>
     <ClInclude Include="..\ftputils.h">
     </ClInclude>
     <ClInclude Include="..\operats.h">
