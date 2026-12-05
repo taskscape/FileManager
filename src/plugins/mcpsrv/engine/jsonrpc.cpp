@@ -25,10 +25,16 @@ namespace mcp
 namespace
 {
 
-// Fixed nesting bound. A real body is shallow; this cap exists only so that
-// deliberately deep input is rejected before the recursive parser can exhaust
-// the stack (mcp-spec.md C.6.5). TODO(T1.1): fold into the shared bounded reader.
-constexpr int kMaxDepth = 64;
+// Classifies why a parse stopped so the caller can map it to the right JSON-RPC
+// code (mcp-spec.md C.3.5): a grammar or encoding problem is a parse error
+// (-32700); a breach of the JsonLimits budget is an oversized/invalid request
+// (-32600).
+enum class ParseFail
+{
+    None,
+    Syntax,
+    Limit,
+};
 
 // Reads one byte as its unsigned value. Centralizing this is the single place
 // that guarantees the parser never observes a negative `char` under /J-less
@@ -41,7 +47,8 @@ inline unsigned char ByteAt(const std::string& s, size_t i)
 class Parser
 {
 public:
-    Parser(const std::string& text, std::string& error) : text_(text), error_(error) {}
+    Parser(const std::string& text, const JsonLimits& limits, std::string& error)
+        : text_(text), limits_(limits), error_(error) {}
 
     bool Parse(JsonValue& out)
     {
@@ -51,13 +58,36 @@ public:
         SkipWs();
         if (pos_ != text_.size())
         {
-            error_ = "trailing characters after JSON document";
+            Fail(ParseFail::Syntax, "trailing characters after JSON document");
             return false;
         }
         return true;
     }
 
+    ParseFail Failure() const { return fail_; }
+
 private:
+    // Records the first failure; later cascade errors are less informative.
+    void Fail(ParseFail kind, const char* message)
+    {
+        if (fail_ == ParseFail::None)
+        {
+            fail_ = kind;
+            error_ = message;
+        }
+    }
+
+    // Caps the total number of values so a flat-but-huge document cannot exhaust
+    // memory even when every individual container stays within its own bound.
+    bool CountValue()
+    {
+        if (++valueCount_ > limits_.MaxValues)
+        {
+            Fail(ParseFail::Limit, "JSON document exceeds the maximum value count");
+            return false;
+        }
+        return true;
+    }
     void SkipWs()
     {
         while (pos_ < text_.size())
@@ -72,14 +102,16 @@ private:
 
     bool ParseValue(JsonValue& out, int depth)
     {
-        if (depth > kMaxDepth)
+        if (depth > limits_.MaxDepth)
         {
-            error_ = "maximum JSON nesting depth exceeded";
+            Fail(ParseFail::Limit, "maximum JSON nesting depth exceeded");
             return false;
         }
+        if (!CountValue())
+            return false;
         if (pos_ >= text_.size())
         {
-            error_ = "unexpected end of JSON input";
+            Fail(ParseFail::Syntax, "unexpected end of JSON input");
             return false;
         }
         unsigned char c = ByteAt(text_, pos_);
@@ -105,7 +137,7 @@ private:
         default:
             if (c == '-' || (c >= '0' && c <= '9'))
                 return ParseNumber(out);
-            error_ = "unexpected character in JSON value";
+            Fail(ParseFail::Syntax, "unexpected character in JSON value");
             return false;
         }
     }
@@ -120,21 +152,27 @@ private:
             ++pos_;
             return true;
         }
+        size_t members = 0;
         for (;;)
         {
             SkipWs();
             if (pos_ >= text_.size() || ByteAt(text_, pos_) != '"')
             {
-                error_ = "expected string key in JSON object";
+                Fail(ParseFail::Syntax, "expected string key in JSON object");
                 return false;
             }
             std::string key;
             if (!ParseString(key))
                 return false;
+            if (++members > limits_.MaxMembers)
+            {
+                Fail(ParseFail::Limit, "object exceeds the maximum member count");
+                return false;
+            }
             SkipWs();
             if (pos_ >= text_.size() || ByteAt(text_, pos_) != ':')
             {
-                error_ = "expected ':' in JSON object";
+                Fail(ParseFail::Syntax, "expected ':' in JSON object");
                 return false;
             }
             ++pos_; // consume ':'
@@ -146,7 +184,7 @@ private:
             SkipWs();
             if (pos_ >= text_.size())
             {
-                error_ = "unterminated JSON object";
+                Fail(ParseFail::Syntax, "unterminated JSON object");
                 return false;
             }
             unsigned char sep = ByteAt(text_, pos_);
@@ -160,7 +198,7 @@ private:
                 ++pos_;
                 return true;
             }
-            error_ = "expected ',' or '}' in JSON object";
+            Fail(ParseFail::Syntax, "expected ',' or '}' in JSON object");
             return false;
         }
     }
@@ -175,17 +213,23 @@ private:
             ++pos_;
             return true;
         }
+        size_t items = 0;
         for (;;)
         {
             SkipWs();
             JsonValue value;
             if (!ParseValue(value, depth + 1))
                 return false;
+            if (++items > limits_.MaxItems)
+            {
+                Fail(ParseFail::Limit, "array exceeds the maximum element count");
+                return false;
+            }
             out.Push(value);
             SkipWs();
             if (pos_ >= text_.size())
             {
-                error_ = "unterminated JSON array";
+                Fail(ParseFail::Syntax, "unterminated JSON array");
                 return false;
             }
             unsigned char sep = ByteAt(text_, pos_);
@@ -199,7 +243,7 @@ private:
                 ++pos_;
                 return true;
             }
-            error_ = "expected ',' or ']' in JSON array";
+            Fail(ParseFail::Syntax, "expected ',' or ']' in JSON array");
             return false;
         }
     }
@@ -230,9 +274,9 @@ private:
                 case 't': out.push_back('\t'); break;
                 case 'u':
                 {
-                    // Decode a \uXXXX escape to UTF-8. Surrogate pairs are
-                    // handled so clients that escape non-BMP code points round
-                    // trip. TODO(T1.1): share the full reader's string limits.
+                    // Decode a \uXXXX escape to UTF-8. Surrogate pairs are handled
+                    // so clients that escape non-BMP code points round trip; the
+                    // decoded length is bounded against MaxString below (T1.1).
                     unsigned int cp = 0;
                     if (!ReadHex4(cp))
                         return false;
@@ -252,13 +296,13 @@ private:
                     break;
                 }
                 default:
-                    error_ = "invalid JSON string escape";
+                    Fail(ParseFail::Syntax, "invalid JSON string escape");
                     return false;
                 }
             }
             else if (c < 0x20)
             {
-                error_ = "control character in JSON string";
+                Fail(ParseFail::Syntax, "control character in JSON string");
                 return false;
             }
             else
@@ -266,8 +310,15 @@ private:
                 // Pass the raw byte through (UTF-8 continuation bytes included).
                 out.push_back(static_cast<char>(c));
             }
+            // Bound the decoded string so one huge value cannot over-allocate
+            // (mcp-spec.md C.3.1); a closing quote returns above before this runs.
+            if (out.size() > limits_.MaxString)
+            {
+                Fail(ParseFail::Limit, "string exceeds the maximum length");
+                return false;
+            }
         }
-        error_ = "unterminated JSON string";
+        Fail(ParseFail::Syntax, "unterminated JSON string");
         return false;
     }
 
@@ -275,7 +326,7 @@ private:
     {
         if (pos_ + 4 > text_.size())
         {
-            error_ = "truncated \\u escape";
+            Fail(ParseFail::Syntax, "truncated \\u escape");
             return false;
         }
         out = 0;
@@ -291,7 +342,7 @@ private:
                 out |= static_cast<unsigned int>(c - 'A' + 10);
             else
             {
-                error_ = "invalid hex digit in \\u escape";
+                Fail(ParseFail::Syntax, "invalid hex digit in \\u escape");
                 return false;
             }
         }
@@ -347,10 +398,15 @@ private:
                 break;
             }
         }
+        if (pos_ - start > limits_.MaxNumber)
+        {
+            Fail(ParseFail::Limit, "number lexeme exceeds the maximum length");
+            return false;
+        }
         std::string token = text_.substr(start, pos_ - start);
         if (token.empty() || token == "-")
         {
-            error_ = "malformed JSON number";
+            Fail(ParseFail::Syntax, "malformed JSON number");
             return false;
         }
         if (isDouble)
@@ -379,7 +435,7 @@ private:
             out = JsonValue::Bool(false);
             return true;
         }
-        error_ = "invalid JSON literal";
+        Fail(ParseFail::Syntax, "invalid JSON literal");
         return false;
     }
 
@@ -391,13 +447,16 @@ private:
             out = JsonValue::Null();
             return true;
         }
-        error_ = "invalid JSON literal";
+        Fail(ParseFail::Syntax, "invalid JSON literal");
         return false;
     }
 
     const std::string& text_;
+    const JsonLimits& limits_;
     std::string& error_;
     size_t pos_ = 0;
+    size_t valueCount_ = 0;
+    ParseFail fail_ = ParseFail::None;
 };
 
 } // namespace
@@ -607,21 +666,64 @@ std::string JsonValue::Serialize() const
     return out;
 }
 
-bool JsonParse(const std::string& text, JsonValue& out, std::string& error)
+JsonLimits McpFrameJsonLimits()
+{
+    // Conservative bounds for a single loopback MCP request frame. MCP requests
+    // are small (a method and a shallow arguments object); these caps leave ample
+    // headroom for a long \\?\ path argument while still rejecting hostile input
+    // before it can over-allocate. The HTTP listener also caps the raw body at
+    // the transport layer in a later phase (defense in depth).
+    JsonLimits limits;
+    limits.MaxBytes = 1u << 20;   // 1 MiB whole frame
+    limits.MaxDepth = 64;         // real frames are shallow
+    limits.MaxString = 1u << 16;  // 64 KiB, comfortably above a long Windows path
+    limits.MaxMembers = 256;      // members per object
+    limits.MaxItems = 1u << 16;   // elements per array
+    limits.MaxNumber = 40;        // a 64-bit int is <=20 digits; a double lexeme <=~25
+    limits.MaxValues = 1u << 16;  // total values per document
+    return limits;
+}
+
+bool JsonParse(const std::string& text, const JsonLimits& limits, JsonValue& out,
+               int& rpcErrorCode, std::string& error)
 {
     error.clear();
-    Parser parser(text, error);
-    return parser.Parse(out);
+    rpcErrorCode = 0;
+    if (text.size() > limits.MaxBytes)
+    {
+        // Reject an oversized frame before parsing so it is never walked into a
+        // DOM (mcp-spec.md C.3.1); oversized maps to -32600.
+        rpcErrorCode = kJsonRpcInvalidRequest;
+        error = "request body exceeds the maximum size";
+        return false;
+    }
+    Parser parser(text, limits, error);
+    if (parser.Parse(out))
+        return true;
+    // A limit breach is an oversized/invalid request (-32600); anything else is
+    // malformed or truncated JSON (-32700). (mcp-spec.md C.3.5)
+    rpcErrorCode =
+        parser.Failure() == ParseFail::Limit ? kJsonRpcInvalidRequest : kJsonRpcParseError;
+    return false;
+}
+
+bool JsonParse(const std::string& text, JsonValue& out, std::string& error)
+{
+    int rpcErrorCode = 0;
+    return JsonParse(text, McpFrameJsonLimits(), out, rpcErrorCode, error);
 }
 
 bool ParseJsonRpcRequest(const std::string& frame, JsonRpcRequest& out, int& errorCode,
                          std::string& errorMessage)
 {
     JsonValue root;
+    int parseCode = 0;
     std::string parseError;
-    if (!JsonParse(frame, root, parseError))
+    if (!JsonParse(frame, McpFrameJsonLimits(), root, parseCode, parseError))
     {
-        errorCode = kJsonRpcParseError;
+        // -32700 for malformed/truncated JSON, -32600 for an over-limit frame
+        // (mcp-spec.md C.3.5); the bounded parser decides which.
+        errorCode = parseCode;
         errorMessage = parseError;
         return false;
     }
