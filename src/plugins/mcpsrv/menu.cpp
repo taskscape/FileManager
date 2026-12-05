@@ -17,6 +17,7 @@
 
 #include "server/listener.h"
 #include "dlg_config.h" // CMD_CONFIG opens the Configuration dialog (IDD_MCP_CONFIG)
+#include "dlg_status.h" // CMD_STATUS opens the status window (IDD_MCP_STATUS, T4.5)
 
 // ****************************************************************************
 // MENU SECTION
@@ -36,12 +37,9 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
     {
         if (MCPServer.IsRunning())
         {
-            // Single instance (C.5.3): a second Start just reports the live endpoint.
-            char endpoint[64];
-            MCPServer.GetEndpoint(endpoint, sizeof(endpoint));
-            char msg[256];
-            _snprintf_s(msg, _TRUNCATE, LoadStr(IDS_SERVER_ALREADY_RUNNING), endpoint);
-            SalamanderGeneral->ShowMessageBox(msg, LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+            // Single instance (C.5.3 #2): Start while running is a no-op that just
+            // surfaces the status window (which shows the live endpoint and token).
+            OpenMcpStatusWindow(parent);
             break;
         }
         char err[256];
@@ -88,18 +86,10 @@ CPluginInterfaceForMenuExt::ExecuteMenuItem(CSalamanderForOperationsAbstract* sa
         break;
 
     case CMD_STATUS:
-        if (MCPServer.IsRunning())
-        {
-            char endpoint[64];
-            MCPServer.GetEndpoint(endpoint, sizeof(endpoint));
-            char token[MCP_TOKEN_HEX_LEN + 1];
-            MCPServer.GetToken(token, sizeof(token));
-            char msg[512];
-            _snprintf_s(msg, _TRUNCATE, LoadStr(IDS_STATUS_RUNNING), endpoint, token, MCPServer.GetAcceptedCount());
-            SalamanderGeneral->ShowMessageBox(msg, LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
-        }
-        else
-            SalamanderGeneral->ShowMessageBox(LoadStr(IDS_STATUS_STOPPED), LoadStr(IDS_PLUGINNAME), MSGBOX_INFO);
+        // Open (or focus) the modeless status window on its own UI thread (T4.5 /
+        // C.8); it shows the live indicator, endpoint, token, connection count, and
+        // an audit tail, and carries the Start/Stop/Copy actions.
+        OpenMcpStatusWindow(parent);
         break;
 
     case CMD_COPY_TOKEN:

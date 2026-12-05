@@ -45,6 +45,10 @@ STRINGTABLE
  IDS_CFG_BROWSE_ROOT_TEXT,   "MCP clients will be allowed to access files under the folder you choose."
  IDS_CFG_AUDIT_TITLE,        "Audit log file"
  IDS_CFG_MAXKB_RANGE,        "Enter an audit-log size limit in KB (0 disables rotation)."
+ IDS_STATUS_STATE_RUNNING,   "Running"
+ IDS_STATUS_STATE_STOPPED,   "Stopped"
+ IDS_STATUS_CONN_FMT,        "Accepted connections: %u"
+ IDS_STATUS_AUDIT_NONE,      "(no audit activity recorded yet)"
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -81,4 +85,27 @@ BEGIN
     DEFPUSHBUTTON   "OK",IDOK,110,266,50,14,WS_GROUP
     PUSHBUTTON      "Cancel",IDCANCEL,164,266,50,14
     PUSHBUTTON      "Help",IDHELP,218,266,50,14
+END
+
+IDD_MCP_STATUS DIALOGEX 0, 0, 260, 232
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "MCP Server Status"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        " Server ",IDC_STATIC_1,7,7,246,109
+    LTEXT           "Status:",IDC_STATIC_2,14,20,42,9
+    LTEXT           "Stopped",IDC_MCP_ST_STATE,60,20,186,9
+    LTEXT           "Endpoint:",IDC_STATIC_3,14,37,42,9
+    EDITTEXT        IDC_MCP_ST_ENDPOINT,60,35,128,12,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "C&opy",IDC_MCP_ST_ENDPOINT_COPY,194,34,52,14
+    LTEXT           "Token:",IDC_STATIC_4,14,55,42,9
+    EDITTEXT        IDC_MCP_ST_TOKEN,60,53,128,12,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "Cop&y",IDC_MCP_ST_TOKEN_COPY,194,52,52,14
+    CONTROL         "&Reveal token",IDC_MCP_ST_TOKEN_REVEAL,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,60,69,120,10
+    LTEXT           "Accepted connections: 0",IDC_MCP_ST_CONN,14,85,232,9
+    PUSHBUTTON      "&Start",IDC_MCP_ST_START,14,98,70,14
+    PUSHBUTTON      "S&top",IDC_MCP_ST_STOP,90,98,70,14
+    GROUPBOX        " Audit log ",IDC_STATIC_5,7,120,246,86
+    EDITTEXT        IDC_MCP_ST_AUDIT,14,131,232,68,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    DEFPUSHBUTTON   "Close",IDCANCEL,203,211,50,14,WS_GROUP
 END

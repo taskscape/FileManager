@@ -155,6 +155,9 @@
     <ClCompile Include="..\dlg_config.cpp">
       <!-- Host-only WinLib CDialog; uses the plug-in PCH (precomp.h) like menu.cpp. -->
     </ClCompile>
+    <ClCompile Include="..\dlg_status.cpp">
+      <!-- Host-only WinLib CDialog on its own UI thread (T4.5); plug-in PCH. -->
+    </ClCompile>
     <ClCompile Include="..\mcpsrv.cpp">
     </ClCompile>
     <ClCompile Include="..\menu.cpp">
@@ -251,6 +254,8 @@
     <ClInclude Include="..\mcpsrv.h">
     </ClInclude>
     <ClInclude Include="..\dlg_config.h">
+    </ClInclude>
+    <ClInclude Include="..\dlg_status.h">
     </ClInclude>
     <ClInclude Include="..\bridge\ftp_automation_resolver.h">
     </ClInclude>

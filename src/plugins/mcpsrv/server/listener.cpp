@@ -267,7 +267,10 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
         });
     const unsigned long long auditMaxBytes =
         (params.AuditMaxKB > 0) ? static_cast<unsigned long long>(params.AuditMaxKB) * 1024ull : 0ull;
-    AuditLog = std::make_unique<CMcpAuditLog>(ResolveAuditPath(params.AuditPath), auditMaxBytes,
+    // Resolve once and remember it, so the status window can tail the very file the
+    // log writes to (T4.5), not re-derive a path that might differ.
+    AuditFilePath = ResolveAuditPath(params.AuditPath);
+    AuditLog = std::make_unique<CMcpAuditLog>(AuditFilePath, auditMaxBytes,
                                               TokenPrefix(Token));
 
     mcp::McpEngineContext endpointContext;
@@ -296,6 +299,7 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
         WsaStarted = FALSE;
         SecureZeroMemory(Token, sizeof(Token));
         Token[0] = 0;
+        AuditFilePath.clear(); // never left dangling after a failed Start (T4.5)
         if (errBuf != NULL)
             _snprintf_s(errBuf, errBufSize, _TRUNCATE, "Could not start the listener thread.");
         LeaveCriticalSection(&CS);
@@ -358,6 +362,7 @@ void CMcpServer::Stop(BOOL force)
     SecureZeroMemory(Token, sizeof(Token));
     Token[0] = 0;
     AcceptedCount = 0;
+    AuditFilePath.clear(); // no file to tail once stopped (T4.5)
     LeaveCriticalSection(&CS);
 }
 
@@ -392,6 +397,15 @@ unsigned CMcpServer::GetAcceptedCount()
 {
     // Interlocked counter; a plain read is sufficient for a diagnostics display.
     return (unsigned)AcceptedCount;
+}
+
+void CMcpServer::GetAuditPath(std::wstring& out)
+{
+    // The resolved log file the status window tails (T4.5); empty when stopped.
+    // Copied under the lock so a concurrent Stop cannot free it mid-read.
+    EnterCriticalSection(&CS);
+    out = AuditFilePath;
+    LeaveCriticalSection(&CS);
 }
 
 DWORD WINAPI CMcpServer::AcceptLoopBody(void* param, HANDLE stopEvent)

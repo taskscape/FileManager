@@ -43,6 +43,14 @@
 #define IDS_CFG_AUDIT_TITLE      67
 #define IDS_CFG_MAXKB_RANGE      68
 
+// Status window runtime strings (T4.5 / C.8). The running/stopped indicator and
+// the accepted-connection line are set at run time; everything else is a static
+// caption in the dialog template.
+#define IDS_STATUS_STATE_RUNNING 69
+#define IDS_STATUS_STATE_STOPPED 70
+#define IDS_STATUS_CONN_FMT      71
+#define IDS_STATUS_AUDIT_NONE    72
+
 // Help context ids (one per menu command)
 #define IDH_START                900
 #define IDH_STOP                 901
@@ -53,6 +61,7 @@
 // Dialog templates (shared ids between the SPL and the .slg modules). Resource
 // range starts at 8000; control range at 8200 (see mcpsrv.rh APS_NEXT values).
 #define IDD_MCP_CONFIG           8000
+#define IDD_MCP_STATUS           8001
 
 // IDD_MCP_CONFIG controls
 #define IDC_MCP_PORT_EPHEMERAL   8200
@@ -67,6 +76,18 @@
 #define IDC_MCP_AUDITPATH        8209
 #define IDC_MCP_AUDITBROWSE      8210
 #define IDC_MCP_AUDITMAXKB       8211
+
+// IDD_MCP_STATUS controls (8220+ so they never clash with the config block above)
+#define IDC_MCP_ST_STATE         8220
+#define IDC_MCP_ST_ENDPOINT      8221
+#define IDC_MCP_ST_ENDPOINT_COPY 8222
+#define IDC_MCP_ST_TOKEN         8223
+#define IDC_MCP_ST_TOKEN_REVEAL  8224
+#define IDC_MCP_ST_TOKEN_COPY    8225
+#define IDC_MCP_ST_CONN          8226
+#define IDC_MCP_ST_AUDIT         8227
+#define IDC_MCP_ST_START         8228
+#define IDC_MCP_ST_STOP          8229
 
 // Static labels and group boxes. winresrc.h (included by lang.rc) does not define
 // the MFC IDC_STATIC (-1), so -- like every other plugin here -- each static gets

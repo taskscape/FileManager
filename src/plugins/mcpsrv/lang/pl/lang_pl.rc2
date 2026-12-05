@@ -54,6 +54,10 @@ STRINGTABLE
  IDS_CFG_BROWSE_ROOT_TEXT,   "Klienci MCP uzyskają dostęp do plików w wybranym folderze."
  IDS_CFG_AUDIT_TITLE,        "Plik dziennika audytu"
  IDS_CFG_MAXKB_RANGE,        "Podaj limit rozmiaru dziennika audytu w KB (0 wyłącza rotację)."
+ IDS_STATUS_STATE_RUNNING,   "Uruchomiony"
+ IDS_STATUS_STATE_STOPPED,   "Zatrzymany"
+ IDS_STATUS_CONN_FMT,        "Zaakceptowane połączenia: %u"
+ IDS_STATUS_AUDIT_NONE,      "(brak zarejestrowanej aktywności audytu)"
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -88,4 +92,27 @@ BEGIN
     DEFPUSHBUTTON   "OK",IDOK,124,266,50,14,WS_GROUP
     PUSHBUTTON      "Anuluj",IDCANCEL,178,266,50,14
     PUSHBUTTON      "Pomoc",IDHELP,232,266,50,14
+END
+
+IDD_MCP_STATUS DIALOGEX 0, 0, 274, 232
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "Stan serwera MCP"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        " Serwer ",IDC_STATIC_1,7,7,260,109
+    LTEXT           "Stan:",IDC_STATIC_2,14,20,52,9
+    LTEXT           "Zatrzymany",IDC_MCP_ST_STATE,70,20,190,9
+    LTEXT           "Punkt końcowy:",IDC_STATIC_3,14,37,52,9
+    EDITTEXT        IDC_MCP_ST_ENDPOINT,70,35,132,12,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "K&opiuj",IDC_MCP_ST_ENDPOINT_COPY,208,34,52,14
+    LTEXT           "Token:",IDC_STATIC_4,14,55,52,9
+    EDITTEXT        IDC_MCP_ST_TOKEN,70,53,132,12,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "Kop&iuj",IDC_MCP_ST_TOKEN_COPY,208,52,52,14
+    CONTROL         "&Pokaż token",IDC_MCP_ST_TOKEN_REVEAL,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,70,69,120,10
+    LTEXT           "Zaakceptowane połączenia: 0",IDC_MCP_ST_CONN,14,85,246,9
+    PUSHBUTTON      "&Uruchom",IDC_MCP_ST_START,14,98,74,14
+    PUSHBUTTON      "Za&trzymaj",IDC_MCP_ST_STOP,94,98,74,14
+    GROUPBOX        " Dziennik audytu ",IDC_STATIC_5,7,120,260,86
+    EDITTEXT        IDC_MCP_ST_AUDIT,14,131,246,68,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    DEFPUSHBUTTON   "Zamknij",IDCANCEL,217,211,50,14,WS_GROUP
 END

@@ -61,9 +61,12 @@ struct CMcpServerStartParams
 };
 
 // Single loopback listener. One instance exists (global MCPServer); per C.5.3
-// only one listener runs at a time. All public methods are called on the main
-// (menu) thread and serialize on an internal critical section; the accept loop
-// runs on a CThreadQueue worker so the host message loop is never blocked.
+// only one listener runs at a time. Start/Stop are driven from the main (menu)
+// thread; the read-only queries (IsRunning/GetEndpoint/GetToken/GetAcceptedCount/
+// GetAuditPath) are also called from the status-window UI thread (T4.5). Every
+// public method serializes on an internal critical section, so the cross-thread
+// reads are safe; the accept loop runs on a CThreadQueue worker so the host
+// message loop is never blocked.
 class CMcpServer
 {
 public:
@@ -101,6 +104,11 @@ public:
     // status view; wraps with the process, never persisted).
     unsigned GetAcceptedCount();
 
+    // Resolved audit-log path for the running server (empty when stopped), so the
+    // status window tails the same file the log writes to (T4.5). Safe to call from
+    // the UI thread: it copies under the listener's critical section.
+    void GetAuditPath(std::wstring& out);
+
 private:
     // Accept-loop worker body (CThreadQueueStopBody). 'stopEvent' is a manual-reset
     // event signalled by KillThread so the loop exits without TerminateThread.
@@ -121,6 +129,7 @@ private:
     int BoundPort;              // actual bound TCP port (resolved for ephemeral mode)
     volatile LONG AcceptedCount;
     char Token[MCP_TOKEN_HEX_LEN + 1];
+    std::wstring AuditFilePath; // resolved audit log the status window tails (T4.5)
 
     // Built on Start, destroyed on Stop after the accept worker has joined, so the
     // worker only ever touches a fully-built endpoint. Declared after the fields

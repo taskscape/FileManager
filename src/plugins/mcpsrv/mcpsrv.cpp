@@ -20,6 +20,7 @@
 
 #include "server/listener.h"
 #include "dlg_config.h" // the Configuration dialog (IDD_MCP_CONFIG, T4.1)
+#include "dlg_status.h" // the status window (IDD_MCP_STATUS, T4.5) torn down on unload
 
 // Plugin interface object whose methods are called by Salamander
 CPluginInterface PluginInterface;
@@ -204,6 +205,11 @@ CPluginInterface::Release(HWND parent, BOOL force)
     // no UI, which also satisfies the no-UI-under-IsCriticalShutdown requirement.
     // The skeleton has no long-running operations yet, so unload never has to be
     // refused; T4.6 adds operation abort and the force==FALSE "busy" path.
+    // Close the status window and join its UI thread first, so no UI thread touches
+    // the listener (or WinLib) during/after teardown (C.5.3 #5 / T4.5). CloseAll
+    // shows no UI, so it is safe under IsCriticalShutdown(); T4.6 adds the full
+    // operation-abort and the force==FALSE "busy" refusal.
+    CloseAllMcpStatusWindows(force);
     MCPServer.Stop(force);
     // Release WinLib on the unload path (paired with InitializeWinLib in the entry);
     // safe only because this path always unloads. T4.6's force==FALSE "busy" refusal
