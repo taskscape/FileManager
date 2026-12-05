@@ -58,6 +58,7 @@ STRINGTABLE
  IDS_STATUS_STATE_STOPPED,   "Zatrzymany"
  IDS_STATUS_CONN_FMT,        "Zaakceptowane połączenia: %u"
  IDS_STATUS_AUDIT_NONE,      "(brak zarejestrowanej aktywności audytu)"
+ IDS_UNLOAD_BUSY,            "Serwer MCP obsługuje właśnie żądanie. Zatrzymaj serwer lub poczekaj na zakończenie operacji, a następnie ponownie wyładuj wtyczkę."
 }
 
 /////////////////////////////////////////////////////////////////////////////

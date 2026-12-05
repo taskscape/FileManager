@@ -109,6 +109,12 @@ public:
     // the UI thread: it copies under the listener's critical section.
     void GetAuditPath(std::wstring& out);
 
+    // TRUE while the accept worker is inside a tool-call dispatch (T4.6). Release
+    // consults this to refuse a voluntary (force==FALSE) unload while an operation
+    // is in flight, rather than cut it off. Lock-free interlocked read, safe from
+    // the main thread while the worker updates it.
+    BOOL IsOperationInProgress();
+
 private:
     // Accept-loop worker body (CThreadQueueStopBody). 'stopEvent' is a manual-reset
     // event signalled by KillThread so the loop exits without TerminateThread.
@@ -128,6 +134,7 @@ private:
     BOOL WsaStarted;            // this instance owns a WSAStartup refcount while TRUE
     int BoundPort;              // actual bound TCP port (resolved for ephemeral mode)
     volatile LONG AcceptedCount;
+    volatile LONG OpsInFlight;  // >0 while the worker is dispatching a request (T4.6)
     char Token[MCP_TOKEN_HEX_LEN + 1];
     std::wstring AuditFilePath; // resolved audit log the status window tails (T4.5)
 

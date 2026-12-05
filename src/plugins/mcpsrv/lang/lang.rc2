@@ -49,6 +49,7 @@ STRINGTABLE
  IDS_STATUS_STATE_STOPPED,   "Stopped"
  IDS_STATUS_CONN_FMT,        "Accepted connections: %u"
  IDS_STATUS_AUDIT_NONE,      "(no audit activity recorded yet)"
+ IDS_UNLOAD_BUSY,            "The MCP server is serving a request right now. Stop the server or wait for the operation to finish, then unload the plugin again."
 }
 
 /////////////////////////////////////////////////////////////////////////////

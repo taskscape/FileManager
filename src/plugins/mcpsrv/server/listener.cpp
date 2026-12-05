@@ -97,7 +97,7 @@ CMcpServer MCPServer;
 
 CMcpServer::CMcpServer()
     : Workers("MCPServer Listener"), WorkerThread(NULL), ListenSock(INVALID_SOCKET),
-      Running(FALSE), WsaStarted(FALSE), BoundPort(0), AcceptedCount(0)
+      Running(FALSE), WsaStarted(FALSE), BoundPort(0), AcceptedCount(0), OpsInFlight(0)
 {
     InitializeCriticalSection(&CS);
     Token[0] = 0;
@@ -347,6 +347,10 @@ void CMcpServer::Stop(BOOL force)
     // window as it is destroyed.
     Endpoint.reset();
     AuditLog.reset();
+    // Releasing the bridge drops its lazily-resolved IFTPAutomation pointer; the
+    // bridge holds no open FTP session or credential of its own (sessions, when the
+    // headless C.4.3 operations land, are owned and closed by the FTP plug-in), so
+    // there is no FTP session to close here beyond letting the pointer go (T4.6).
     FtpOps.reset();
     Marshaller.reset();
     FtpBridge.reset();
@@ -362,6 +366,7 @@ void CMcpServer::Stop(BOOL force)
     SecureZeroMemory(Token, sizeof(Token));
     Token[0] = 0;
     AcceptedCount = 0;
+    OpsInFlight = 0; // the worker has joined, so no dispatch can be in flight (T4.6)
     AuditFilePath.clear(); // no file to tail once stopped (T4.5)
     LeaveCriticalSection(&CS);
 }
@@ -406,6 +411,13 @@ void CMcpServer::GetAuditPath(std::wstring& out)
     EnterCriticalSection(&CS);
     out = AuditFilePath;
     LeaveCriticalSection(&CS);
+}
+
+BOOL CMcpServer::IsOperationInProgress()
+{
+    // Lock-free read of the worker-maintained counter (T4.6): no CS, so this never
+    // blocks behind an in-flight dispatch that holds work but not the lock.
+    return InterlockedCompareExchange(&OpsInFlight, 0, 0) > 0;
 }
 
 DWORD WINAPI CMcpServer::AcceptLoopBody(void* param, HANDLE stopEvent)
@@ -475,7 +487,7 @@ void CMcpServer::RunAcceptLoop(HANDLE stopEvent)
             // Connection: close). A receive timeout bounds a client that connects
             // and then stalls mid-request so it cannot pin this worker; it does not
             // bound a legitimate long operation, which runs inside dispatch after
-            // the body is read (forced operation-abort on Stop is T4.6).
+            // the body is read.
             //
             // Connections are served synchronously on this one accept worker for
             // now: a single trusted local client issues one request at a time.
@@ -487,7 +499,13 @@ void CMcpServer::RunAcceptLoop(HANDLE stopEvent)
             if (Endpoint != NULL)
             {
                 mcp::CSocketByteChannel channel(client);
+                // Mark the request in flight for the whole dispatch so a voluntary
+                // (force==FALSE) unload defers to it rather than cutting it off
+                // (T4.6). HandleConnection reports failures by status, never by
+                // throwing, so the paired decrement always runs.
+                InterlockedIncrement(&OpsInFlight);
                 Endpoint->HandleConnection(channel);
+                InterlockedDecrement(&OpsInFlight);
             }
             closesocket(client);
         }

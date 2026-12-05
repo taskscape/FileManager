@@ -787,6 +787,31 @@ void RunPathUnitChecks()
           "a resolved junction/symlink target outside the root is refused");
 }
 
+// Secret redaction (mcp-spec.md T4.3 / D-05): RedactSecretsForAudit is the single
+// choke point every audit detail passes through (tools.cpp), so a stored FTP
+// password embedded in a URL can never reach the log. The audit-sink probe proves
+// token-prefix-only logging by construction; this proves the complementary half --
+// that URL userinfo is stripped while the useful, non-secret parts survive, and
+// that non-URL details are passed through untouched.
+void RunRedactionChecks()
+{
+    std::printf("\nAudit secret-redaction unit checks (T4.3/D-05)\n");
+
+    Check(mcp::RedactSecretsForAudit("ftp://user:s3cret@host:21/pub/f.txt") ==
+              "ftp://<redacted>@host:21/pub/f.txt",
+          "URL userinfo (user:password@) is replaced with <redacted>, host/port/path kept");
+    Check(mcp::RedactSecretsForAudit("ftp://user:pass@a/x https://u:p@b/y") ==
+              "ftp://<redacted>@a/x https://<redacted>@b/y",
+          "every URL's userinfo in a detail line is redacted, not only the first");
+    Check(mcp::RedactSecretsForAudit("ftp://host/pub/f.txt") == "ftp://host/pub/f.txt",
+          "a URL without userinfo is returned verbatim (nothing to redact)");
+    Check(mcp::RedactSecretsForAudit("handle=ftp3 bytes=4096 path=C:\\work\\a.txt") ==
+              "handle=ftp3 bytes=4096 path=C:\\work\\a.txt",
+          "a non-URL detail (bookmark handle, count, disk path) is passed through untouched");
+    Check(mcp::RedactSecretsForAudit("").empty(),
+          "an empty detail redacts to empty");
+}
+
 // Table-driven end-to-end path confinement (mcp-spec.md C.3.4, C.6.3, T1.4). On an
 // initialized session with a two-root allowlist (a drive root and a UNC root,
 // ReadBeyondRoots off), each tools/call must yield the expected stable tool-result
@@ -1282,6 +1307,11 @@ int main()
     // enforced end to end through the dispatcher (mcp-spec.md C.3.4, C.6.3).
     RunPathUnitChecks();
     RunPathConfinementTable(context);
+
+    // Audit secret-redaction choke point (T4.3/D-05): URL userinfo stripped,
+    // non-URL details untouched -- the complement to the audit sink's structural
+    // token-prefix-only guarantee.
+    RunRedactionChecks();
 
     // Table-driven progress + cancellation coverage (T2.2): progress
     // notifications gated on an opt-in token, and a server stop and a client

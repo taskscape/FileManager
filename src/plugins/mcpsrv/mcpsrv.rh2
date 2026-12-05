@@ -51,6 +51,9 @@
 #define IDS_STATUS_CONN_FMT      71
 #define IDS_STATUS_AUDIT_NONE    72
 
+// Shown when a voluntary unload is refused because an operation is in flight (T4.6).
+#define IDS_UNLOAD_BUSY          73
+
 // Help context ids (one per menu command)
 #define IDH_START                900
 #define IDH_STOP                 901

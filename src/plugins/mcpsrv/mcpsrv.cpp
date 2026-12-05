@@ -200,20 +200,30 @@ BOOL WINAPI
 CPluginInterface::Release(HWND parent, BOOL force)
 {
     CALL_STACK_MESSAGE2("CPluginInterface::Release(, %d)", force);
-    // Stop the loopback listener and cooperatively join its accept worker so no
-    // socket or thread outlives the plug-in (mcp-spec.md C.5.3 #5). Stop() shows
-    // no UI, which also satisfies the no-UI-under-IsCriticalShutdown requirement.
-    // The skeleton has no long-running operations yet, so unload never has to be
-    // refused; T4.6 adds operation abort and the force==FALSE "busy" path.
+    // A voluntary unload (force==FALSE) defers to an in-flight operation rather than
+    // cutting it off (mcp-spec.md C.5.3 #5 / T4.6): inform the user and refuse by
+    // returning FALSE, so Salamander retries or forces later. No UI may be shown
+    // under a critical shutdown -- but a critical shutdown always forces, so this
+    // branch is not reached then; the guard is belt-and-braces. A forced unload
+    // falls through and tears everything down unconditionally.
+    if (!force && MCPServer.IsOperationInProgress())
+    {
+        if (!SalamanderGeneral->IsCriticalShutdown())
+            SalamanderGeneral->SalMessageBox(parent, LoadStr(IDS_UNLOAD_BUSY),
+                                             LoadStr(IDS_PLUGINNAME), MB_OK | MB_ICONINFORMATION);
+        return FALSE;
+    }
     // Close the status window and join its UI thread first, so no UI thread touches
-    // the listener (or WinLib) during/after teardown (C.5.3 #5 / T4.5). CloseAll
-    // shows no UI, so it is safe under IsCriticalShutdown(); T4.6 adds the full
-    // operation-abort and the force==FALSE "busy" refusal.
+    // the listener (or WinLib) during/after teardown (C.5.3 #5 / T4.5). Then stop the
+    // listener, cooperatively joining its accept worker (CThreadQueue::KillThread =
+    // RequestStop + bounded WaitForSafeJoin, never TerminateThread) so no socket or
+    // thread outlives the plug-in. Neither call shows UI, so both are safe under
+    // IsCriticalShutdown().
     CloseAllMcpStatusWindows(force);
     MCPServer.Stop(force);
     // Release WinLib on the unload path (paired with InitializeWinLib in the entry);
-    // safe only because this path always unloads. T4.6's force==FALSE "busy" refusal
-    // must return before here so WinLib is not torn down while a dialog is still up.
+    // safe only because every path that reaches here unloads (the busy refusal above
+    // returned first), so WinLib is never torn down while a dialog is still up.
     ReleaseWinLib(DLLInstance);
     return TRUE;
 }
