@@ -642,11 +642,65 @@ ToolCallOutcome DoFsStat(const JsonValue& args, McpEngineContext& ctx)
     }
     if (spec.kind == PathKind::Ftp)
     {
-        // See DoFsList: fs_stat has no FTP routing yet, and IFtpOps has no Stat;
-        // refuse instead of statting an unrelated local path. TODO(T1.4/T3.x).
-        Audit(ctx, "fs_stat", "notImplemented", "ftp");
-        return Ok(ErrorResult("notImplemented",
-                              "fs_stat does not yet route ftp: paths; use ftp_open then ftp_list"));
+        // The ABI has no Stat, so derive it from the parent listing (T3.3, C.4.3):
+        // the root always exists and is a directory; otherwise list the parent and
+        // match the leaf by name, reporting absent when it is not present. kind is
+        // the path kind ("ftp"), and the file/directory distinction (as everywhere
+        // else) rides in attrs (FILE_ATTRIBUTE_DIRECTORY, 0x10).
+        BookmarkHandle handle = 0;
+        std::string remotePath, code, message;
+        if (!ResolveFtpEndpoint(ctx, path, handle, remotePath, code, message))
+        {
+            Audit(ctx, "fs_stat", "error", path);
+            return Ok(ErrorResult(code, message));
+        }
+        std::string rp = remotePath;
+        while (rp.size() > 1 && rp.back() == '/')
+            rp.pop_back(); // a trailing slash never changes what is being stat-ed
+        JsonValue structured = JsonValue::Object();
+        structured.Set("kind", JsonValue::Str("ftp"));
+        if (rp.empty() || rp == "/")
+        {
+            structured.Set("exists", JsonValue::Bool(true));
+            structured.Set("size", JsonValue::Int(0));
+            structured.Set("mtime", JsonValue::Str(""));
+            structured.Set("attrs", JsonValue::Int(0x10)); // FILE_ATTRIBUTE_DIRECTORY
+            Audit(ctx, "fs_stat", "ok", path);
+            return Ok(SuccessResult("exists", structured));
+        }
+        size_t slash = rp.find_last_of('/');
+        std::string parent = (slash == 0) ? "/" : rp.substr(0, slash);
+        std::string leaf = rp.substr(slash + 1);
+        ListResult r = ctx.ftpOps->List(handle, parent);
+        if (!r.ok)
+        {
+            Audit(ctx, "fs_stat", "error", r.errorCode);
+            return Ok(ErrorResult(r.errorCode.empty() ? "ftpError" : r.errorCode, "stat failed"));
+        }
+        const FileEntry* match = nullptr;
+        for (const FileEntry& e : r.entries)
+        {
+            if (e.name == leaf)
+            {
+                match = &e;
+                break;
+            }
+        }
+        if (match == nullptr)
+        {
+            structured.Set("exists", JsonValue::Bool(false));
+            structured.Set("size", JsonValue::Int(0));
+            structured.Set("mtime", JsonValue::Str(""));
+            structured.Set("attrs", JsonValue::Int(0));
+            Audit(ctx, "fs_stat", "ok", path);
+            return Ok(SuccessResult("absent", structured));
+        }
+        structured.Set("exists", JsonValue::Bool(true));
+        structured.Set("size", JsonValue::Int(static_cast<long long>(match->size)));
+        structured.Set("mtime", JsonValue::Str(match->mtime));
+        structured.Set("attrs", JsonValue::Int(static_cast<long long>(match->attrs)));
+        Audit(ctx, "fs_stat", "ok", path);
+        return Ok(SuccessResult("exists", structured));
     }
     // Normalize and confine the disk path before reading (T1.4, C.6.3).
     ToolCallOutcome denied;
@@ -870,13 +924,12 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
         !ResolveDiskPath(ctx, tool.c_str(), target, PathAccess::Write, dstSpec, denied))
         return denied;
 
-    // Cross-kind transfer (T3.3). fs_copy from an ftp: source to a disk target is a
-    // download: resolve the bookmark and transfer to the confined local target
-    // (dstSpec was normalized + write-confined above). The ABI Download reports no
-    // byte count, so the delivered size is read back from the local file. Upload
-    // (disk -> ftp), ftp -> ftp, and the cross-kind fs_move (copy + delete) land in
-    // later increments and still report notImplemented here.
-    if (srcSpec.kind == PathKind::Ftp && dstSpec.kind == PathKind::Disk && !isMove)
+    // Cross-kind transfer (T3.3). An ftp: source with a disk target is a download;
+    // a disk source with an ftp: target is an upload. A cross-kind fs_move adds a
+    // source delete after a successful transfer (copy + delete), so the move leaves
+    // only the target; a delete failure after a good transfer is reported honestly
+    // because the data already lives at the destination. ftp -> ftp is handled next.
+    if (srcSpec.kind == PathKind::Ftp && dstSpec.kind == PathKind::Disk)
     {
         BookmarkHandle handle = 0;
         std::string remote, code, message;
@@ -891,6 +944,24 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
             Audit(ctx, tool, "error", dr.errorCode);
             return Ok(ErrorResult(dr.errorCode.empty() ? "ftpError" : dr.errorCode,
                                   dr.message.empty() ? "download failed" : dr.message));
+        }
+        if (isMove)
+        {
+            // The move itself authorizes removing the source, so set the delete
+            // guard here rather than demanding allowDelete on an fs_move call.
+            OpFlags delFlags = flags;
+            delFlags.allowDelete = true;
+            OpResult del = ctx.ftpOps->Delete(handle, remote, delFlags, progress);
+            if (!del.ok)
+            {
+                Audit(ctx, tool, "error", del.errorCode);
+                return Ok(ErrorResult(del.errorCode.empty() ? "ftpError" : del.errorCode,
+                                      "downloaded to the target but could not remove the remote source"));
+            }
+            JsonValue moved = JsonValue::Object();
+            moved.Set("moved", JsonValue::Bool(true));
+            Audit(ctx, tool, "ok", source + " -> " + target);
+            return Ok(SuccessResult("moved", moved));
         }
         // Report the bytes actually landed on disk; the ftp transfer is not
         // byte-compared, so verified stays false (honest, unlike a disk copy).
@@ -907,11 +978,7 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
         Audit(ctx, tool, "ok", source + " -> " + target, static_cast<long long>(landed));
         return Ok(SuccessResult("copied", ftpStructured));
     }
-    // fs_copy from a disk source to an ftp: target is an upload (T3.3): resolve
-    // the bookmark and transfer the confined local file (srcSpec was normalized +
-    // read-confined above) to the remote path. The ABI Upload reports no byte
-    // count either, so bytesCopied is the local source size; verified stays false.
-    if (srcSpec.kind == PathKind::Disk && dstSpec.kind == PathKind::Ftp && !isMove)
+    if (srcSpec.kind == PathKind::Disk && dstSpec.kind == PathKind::Ftp)
     {
         BookmarkHandle handle = 0;
         std::string remote, code, message;
@@ -927,6 +994,27 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
             return Ok(ErrorResult(ur.errorCode.empty() ? "ftpError" : ur.errorCode,
                                   ur.message.empty() ? "upload failed" : ur.message));
         }
+        if (isMove)
+        {
+            // Remove the local source (srcSpec was write-confined above for a move).
+            // The move authorizes the removal, so set the delete guard here (the
+            // disk backend enforces allowDelete) rather than requiring it on fs_move.
+            if (ctx.fileOps == nullptr)
+                return Ok(ErrorResult("unavailable", "file operations backend is not available"));
+            OpFlags delFlags = flags;
+            delFlags.allowDelete = true;
+            OpResult del = ctx.fileOps->Delete(srcSpec, delFlags, progress);
+            if (!del.ok)
+            {
+                Audit(ctx, tool, "error", del.errorCode);
+                return Ok(ErrorResult(del.errorCode.empty() ? "ioError" : del.errorCode,
+                                      "uploaded to the target but could not remove the local source"));
+            }
+            JsonValue moved = JsonValue::Object();
+            moved.Set("moved", JsonValue::Bool(true));
+            Audit(ctx, tool, "ok", source + " -> " + target);
+            return Ok(SuccessResult("moved", moved));
+        }
         uint64_t sent = 0;
         if (ctx.fileOps != nullptr)
         {
@@ -941,7 +1029,7 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
         return Ok(SuccessResult("copied", ftpStructured));
     }
     if (srcSpec.kind == PathKind::Ftp || dstSpec.kind == PathKind::Ftp)
-        return DoNotImplemented(tool, ctx);
+        return DoNotImplemented(tool, ctx); // ftp -> ftp (same or different bookmark); later increment
     if (ctx.fileOps == nullptr)
         return Ok(ErrorResult("unavailable", "file operations backend is not available"));
 

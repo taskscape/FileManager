@@ -302,7 +302,174 @@ public sealed class LiveFtpMcpUiTests : McpUiTestBase
         }
     }
 
+    [Test]
+    public async Task Fs_stat_describes_a_loopback_file_a_directory_and_a_missing_path_over_ftp()
+    {
+        // fs_stat on an ftp: path is derived from the parent listing (no ABI Stat):
+        // a known file reports its size and no directory bit, a subdirectory reports
+        // the directory bit, and a missing name reports exists:false (T3.3).
+        var contentRoot = Path.Combine(UiTestSettings.TestDataRoot, "live-ftp-mcp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(contentRoot);
+        File.WriteAllBytes(Path.Combine(contentRoot, "readme.txt"), ReadmeBytes);
+        Directory.CreateDirectory(Path.Combine(contentRoot, "logs"));
+
+        await using var server = new LoopbackFtpServer(contentRoot);
+
+        RestartFileManager(new Dictionary<string, string>
+        {
+            ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+        });
+
+        var (endpoint, token) = StartServer();
+        try
+        {
+            using var client = new McpLoopbackClient(endpoint, token);
+            Assert.That(client.Initialize(out _), Is.EqualTo(HttpStatusCode.OK), "initialize failed.");
+            client.NotifyInitialized();
+
+            WaitForLoopbackBookmarkHandle(client, server.Port);
+            string root = $"ftp://127.0.0.1:{server.Port}/";
+
+            var file = client.CallTool("fs_stat", new { path = root + "readme.txt" }, out var fileStatus);
+            Assert.That(fileStatus, Is.EqualTo(HttpStatusCode.OK), $"fs_stat(file) was not answered. {client.DescribeLastExchange()}");
+            Assert.That(IsError(file), Is.False, $"fs_stat(file) reported an error: {ToolCode(file)} ({RawText(file)}).");
+            Assert.That(StructuredBool(file, "exists"), Is.True, "fs_stat(file) did not report the file as existing.");
+            Assert.That(StructuredString(file, "kind"), Is.EqualTo("ftp"), "fs_stat(file) kind was not ftp.");
+            Assert.That(StructuredLong(file, "size"), Is.EqualTo(ReadmeBytes.Length), "fs_stat(file) size did not match.");
+            Assert.That(StructuredLong(file, "attrs") & DirectoryAttr, Is.EqualTo(0), "fs_stat(file) flagged the file as a directory.");
+
+            var dir = client.CallTool("fs_stat", new { path = root + "logs" }, out _);
+            Assert.That(IsError(dir), Is.False, $"fs_stat(dir) reported an error: {ToolCode(dir)} ({RawText(dir)}).");
+            Assert.That(StructuredBool(dir, "exists"), Is.True, "fs_stat(dir) did not report the directory as existing.");
+            Assert.That(StructuredLong(dir, "attrs") & DirectoryAttr, Is.Not.EqualTo(0), "fs_stat(dir) did not set the directory bit.");
+
+            var missing = client.CallTool("fs_stat", new { path = root + "does-not-exist.txt" }, out _);
+            Assert.That(IsError(missing), Is.False, $"fs_stat(missing) reported an error: {ToolCode(missing)} ({RawText(missing)}).");
+            Assert.That(StructuredBool(missing, "exists"), Is.False, "fs_stat(missing) did not report the path as absent.");
+        }
+        finally
+        {
+            StopServer();
+            TryDelete(contentRoot);
+        }
+    }
+
+    [Test]
+    public async Task Fs_move_from_ftp_to_disk_downloads_then_removes_the_remote_source()
+    {
+        // A cross-kind fs_move with an ftp: source and a disk target downloads then
+        // deletes the remote source (copy + delete), leaving only the local target.
+        var contentRoot = Path.Combine(UiTestSettings.TestDataRoot, "live-ftp-mcp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(contentRoot);
+        var payload = Enumerable.Range(0, 2048).Select(index => (byte)((index * 3) % 251)).ToArray();
+        var remoteBacking = Path.Combine(contentRoot, "movable.bin");
+        File.WriteAllBytes(remoteBacking, payload);
+
+        await using var server = new LoopbackFtpServer(contentRoot);
+
+        RestartFileManager(new Dictionary<string, string>
+        {
+            ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+            ["FILEMANAGER_UI_MCP_ROOTS"] = Workspace.RootDirectory,
+        });
+
+        var (endpoint, token) = StartServer();
+        try
+        {
+            using var client = new McpLoopbackClient(endpoint, token);
+            Assert.That(client.Initialize(out _), Is.EqualTo(HttpStatusCode.OK), "initialize failed.");
+            client.NotifyInitialized();
+
+            WaitForLoopbackBookmarkHandle(client, server.Port);
+            string source = $"ftp://127.0.0.1:{server.Port}/movable.bin";
+            string target = Workspace.TargetPath("movable.bin");
+
+            var moved = client.CallTool("fs_move", new { source, target }, out var status);
+            Assert.That(status, Is.EqualTo(HttpStatusCode.OK), $"fs_move(ftp->disk) was not answered. {client.DescribeLastExchange()}");
+            Assert.That(IsError(moved), Is.False,
+                        $"fs_move(ftp->disk) reported an error: {ToolCode(moved)} ({RawText(moved)}). Server received: [{string.Join(" | ", server.Commands)}].");
+            Assert.That(StructuredFlag(moved, "moved"), Is.True, "fs_move(ftp->disk) did not report moved:true.");
+
+            Assert.That(File.Exists(target), Is.True, "The move did not produce the local target.");
+            Assert.That(File.ReadAllBytes(target), Is.EqualTo(payload), "The moved bytes differ from the remote source.");
+            Assert.That(File.Exists(remoteBacking), Is.False, "The move did not remove the remote source.");
+            Assert.That(server.Commands.Any(c => c.StartsWith("RETR", StringComparison.Ordinal)), Is.True, "No RETR was received.");
+            Assert.That(server.Commands.Any(c => c.StartsWith("DELE", StringComparison.Ordinal)), Is.True, "No DELE was received for the remote source.");
+        }
+        finally
+        {
+            StopServer();
+            TryDelete(contentRoot);
+        }
+    }
+
+    [Test]
+    public async Task Fs_move_from_disk_to_ftp_uploads_then_removes_the_local_source()
+    {
+        // The reverse cross-kind fs_move uploads then deletes the local source.
+        var contentRoot = Path.Combine(UiTestSettings.TestDataRoot, "live-ftp-mcp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(contentRoot);
+
+        await using var server = new LoopbackFtpServer(contentRoot);
+
+        RestartFileManager(new Dictionary<string, string>
+        {
+            ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+            ["FILEMANAGER_UI_MCP_ROOTS"] = Workspace.RootDirectory,
+        });
+
+        var payload = Enumerable.Range(0, 2048).Select(index => (byte)((index * 5) % 251)).ToArray();
+        var source = Workspace.SourcePath("moveme.bin");
+        File.WriteAllBytes(source, payload);
+
+        var (endpoint, token) = StartServer();
+        try
+        {
+            using var client = new McpLoopbackClient(endpoint, token);
+            Assert.That(client.Initialize(out _), Is.EqualTo(HttpStatusCode.OK), "initialize failed.");
+            client.NotifyInitialized();
+
+            WaitForLoopbackBookmarkHandle(client, server.Port);
+            string target = $"ftp://127.0.0.1:{server.Port}/moved.bin";
+
+            var moved = client.CallTool("fs_move", new { source, target }, out var status);
+            Assert.That(status, Is.EqualTo(HttpStatusCode.OK), $"fs_move(disk->ftp) was not answered. {client.DescribeLastExchange()}");
+            Assert.That(IsError(moved), Is.False,
+                        $"fs_move(disk->ftp) reported an error: {ToolCode(moved)} ({RawText(moved)}). Server received: [{string.Join(" | ", server.Commands)}].");
+            Assert.That(StructuredFlag(moved, "moved"), Is.True, "fs_move(disk->ftp) did not report moved:true.");
+
+            var landedPath = Path.Combine(contentRoot, "moved.bin");
+            Assert.That(File.Exists(landedPath), Is.True, "The move did not produce the remote file.");
+            Assert.That(File.ReadAllBytes(landedPath), Is.EqualTo(payload), "The moved bytes differ from the local source.");
+            Assert.That(File.Exists(source), Is.False, "The move did not remove the local source.");
+            Assert.That(server.Commands.Any(c => c.StartsWith("STOR", StringComparison.Ordinal)), Is.True, "No STOR was received.");
+        }
+        finally
+        {
+            StopServer();
+            TryDelete(contentRoot);
+        }
+    }
+
     // ------------------------------------------------------------ MCP result helpers
+
+    private static bool StructuredBool(JsonElement result, string name) =>
+        result.ValueKind == JsonValueKind.Object &&
+        result.TryGetProperty("structuredContent", out var s) &&
+        s.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False) &&
+        v.GetBoolean();
+
+    private static long StructuredLong(JsonElement result, string name) =>
+        result.ValueKind == JsonValueKind.Object &&
+        result.TryGetProperty("structuredContent", out var s) &&
+        s.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number
+            ? v.GetInt64() : -1;
+
+    private static string StructuredString(JsonElement result, string name) =>
+        result.ValueKind == JsonValueKind.Object &&
+        result.TryGetProperty("structuredContent", out var s) &&
+        s.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? string.Empty : string.Empty;
 
     private static bool StructuredFlag(JsonElement result, string name) =>
         result.ValueKind == JsonValueKind.Object &&
