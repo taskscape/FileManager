@@ -31,6 +31,7 @@
                      // conadmit.h (FTPADMISSION_UNLIMITED), SDK (SalamanderGeneral)
 #include <strsafe.h> // counted bounded copies (StringCchCopyNA), as the other TUs use
 #include <cstdlib>   // malloc/realloc/free for the headless list collector's growable array
+#include <string>    // std::string split of a (possibly long \\?\) local transfer path
 #include "ftpautomation.h"
 #include "ftpautomation_ops.h"
 
@@ -713,10 +714,138 @@ int ftpauto::List(int session, const char* remotePathUtf8, IFTPListSink* sink)
     return result;
 }
 
-int ftpauto::Download(int /*session*/, const char* /*remotePathUtf8*/, const char* /*localPathUtf8*/,
-                      int /*flags*/, IFTPAutoProgress* /*progress*/)
+int ftpauto::Download(int session, const char* remotePathUtf8, const char* localPathUtf8,
+                      int flags, IFTPAutoProgress* progress)
 {
-    return ftpAutoNotImplemented; // wired in a later Phase 3 increment
+    if (remotePathUtf8 == NULL || remotePathUtf8[0] == 0 ||
+        localPathUtf8 == NULL || localPathUtf8[0] == 0)
+        return ftpAutoInvalidArg;
+
+    // Copy the session under the lock; the engine run below can take seconds and
+    // must not hold SessionsCS.
+    CFtpAutoSession sess;
+    IFTPAutoProgress* sessProgress;
+    HANDLES(EnterCriticalSection(&SessionsCS));
+    CFtpAutoSession* found = FindSessionLocked(session);
+    if (found == NULL)
+    {
+        HANDLES(LeaveCriticalSection(&SessionsCS));
+        return ftpAutoInvalidArg;
+    }
+    sess = *found; // copies the decrypted password into our stack frame only
+    sessProgress = found->Progress;
+    HANDLES(LeaveCriticalSection(&SessionsCS));
+    if (progress == NULL)
+        progress = sessProgress;
+
+    // Remote source: parent directory + file name (FTP '/' paths).
+    char remoteDir[FTP_MAX_PATH];
+    char remoteName[FTP_MAX_PATH];
+    if (!SplitRemotePath(remotePathUtf8, remoteDir, FTP_MAX_PATH, remoteName, FTP_MAX_PATH))
+    {
+        memset(&sess, 0, sizeof(sess));
+        return ftpAutoInvalidArg;
+    }
+    // Local target: directory + file name. The consumer supplies a Windows path
+    // (the engine's \\?\-normalized long path); split on the last separator. A
+    // std::string split avoids a fixed-buffer truncation on a long path -- the
+    // download worker itself is \\?\-aware (operats5.cpp).
+    std::string localFull = localPathUtf8;
+    size_t sep = localFull.find_last_of("\\/");
+    if (sep == std::string::npos || sep + 1 >= localFull.size())
+    {
+        memset(&sess, 0, sizeof(sess));
+        return ftpAutoInvalidArg; // need a "dir\name" target, not a bare name or a trailing separator
+    }
+    std::string localDir = localFull.substr(0, sep);
+    std::string localName = localFull.substr(sep + 1);
+
+    // Headless conflict policy: with FTP_AUTO_FLAG_OVERWRITE an existing target is
+    // overwritten, otherwise it is skipped (never prompt -- the MCP overwrite guard
+    // already gated the intent). The worker is the only connection, so there is no
+    // interactive fallback; every "ask the user" policy is replaced by a decisive,
+    // non-prompting one. We always transfer in binary (no ASCII autodetect).
+    const bool overwrite = (flags & FTP_AUTO_FLAG_OVERWRITE) != 0;
+    const int faExists = overwrite ? FILEALREADYEXISTS_OVERWRITE : FILEALREADYEXISTS_SKIP;
+    const int retryCreat = overwrite ? RETRYONCREATFILE_OVERWRITE : RETRYONCREATFILE_SKIP;
+    const int retryResum = overwrite ? RETRYONRESUMFILE_OVERWRITE : RETRYONRESUMFILE_SKIP;
+
+    int result = ftpAutoInternalError;
+    CFTPOperation* oper = new CFTPOperation;
+    if (oper != NULL)
+    {
+        oper->SetEncryptControlConnection(sess.EncryptControlConnection);
+        oper->SetEncryptDataConnection(sess.EncryptDataConnection);
+        oper->SetCompressData(sess.CompressData);
+        if (ApplyConnection(oper, sess))
+        {
+            char subject[FTP_MAX_PATH + 32];
+            _snprintf_s(subject, _countof(subject), _TRUNCATE, "download \"%s\"", remoteName);
+            oper->SetBasicData(subject, sess.ServerType[0] != 0 ? sess.ServerType : NULL);
+            if (oper->SetOperationCopyMoveDownload(TRUE /*isCopy*/, remoteDir, '/',
+                                                   FALSE /*srcPathCanChange*/, FALSE,
+                                                   localDir.c_str(), '\\', FALSE, FALSE,
+                                                   NULL /*asciiFileMasks*/, FALSE /*autodetectTrMode*/,
+                                                   FALSE /*useAsciiTransferMode*/,
+                                                   CANNOTCREATENAME_SKIP, CANNOTCREATENAME_SKIP,
+                                                   faExists, DIRALREADYEXISTS_JOIN,
+                                                   retryCreat, retryResum, ASCIITRFORBINFILE_IGNORE))
+            {
+                int operUID = -1;
+                if (FTPOperationsList.AddOperation(oper, &operUID))
+                {
+                    BOOL ok = FALSE;
+                    CFTPQueue* queue = new CFTPQueue;
+                    if (queue != NULL)
+                    {
+                        CFTPQueueItemCopyOrMove* item = new CFTPQueueItemCopyOrMove;
+                        if (item != NULL)
+                        {
+                            item->SetItem(-1, fqitCopyFileOrFileLink, sqisWaiting, ITEMPR_OK, remoteDir, remoteName);
+                            // Size unknown (-1,-1): the worker learns it from the
+                            // server (SIZE/RETR). Binary transfer, target state
+                            // unknown so existence is checked and the faExists
+                            // policy above applies. No date/time to stamp.
+                            CFTPDate emptyDate;
+                            CFTPTime emptyTime;
+                            memset(&emptyDate, 0, sizeof(emptyDate));
+                            memset(&emptyTime, 0, sizeof(emptyTime));
+                            item->SetItemCopyOrMove(localDir.c_str(), localName.c_str(),
+                                                    CQuadWord(-1, -1) /*size unknown*/,
+                                                    0 /*asciiTransferMode: binary*/, 1 /*sizeInBytes*/,
+                                                    TGTFILESTATE_UNKNOWN, FALSE /*dateAndTimeValid*/,
+                                                    emptyDate, emptyTime);
+                            if (queue->AddItem(item))
+                                ok = TRUE;
+                            else
+                                delete item;
+                        }
+                        if (ok)
+                        {
+                            oper->SetChildItems(queue->GetCount(), 0, 0, 0);
+                            oper->SetQueue(queue);
+                            queue = NULL;
+                        }
+                        else
+                            delete queue;
+                    }
+                    if (ok)
+                        result = RunHeadlessOperation(operUID, oper, sess.MaxConcurrentConnections, progress);
+                    else
+                    {
+                        FTPOperationsList.DeleteOperation(operUID, TRUE);
+                        result = ftpAutoInternalError;
+                    }
+                    oper = NULL; // owned by FTPOperationsList now
+                }
+            }
+        }
+        if (oper != NULL)
+            delete oper; // never added to the list
+    }
+
+    memset(&sess, 0, sizeof(sess)); // wipe our copy of the decrypted password
+    return result;
 }
 
 int ftpauto::Upload(int /*session*/, const char* /*localPathUtf8*/, const char* /*remotePathUtf8*/,

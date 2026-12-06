@@ -870,7 +870,43 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
         !ResolveDiskPath(ctx, tool.c_str(), target, PathAccess::Write, dstSpec, denied))
         return denied;
 
-    // Disk<->ftp transfer is T3.3; only disk<->disk is wired here.
+    // Cross-kind transfer (T3.3). fs_copy from an ftp: source to a disk target is a
+    // download: resolve the bookmark and transfer to the confined local target
+    // (dstSpec was normalized + write-confined above). The ABI Download reports no
+    // byte count, so the delivered size is read back from the local file. Upload
+    // (disk -> ftp), ftp -> ftp, and the cross-kind fs_move (copy + delete) land in
+    // later increments and still report notImplemented here.
+    if (srcSpec.kind == PathKind::Ftp && dstSpec.kind == PathKind::Disk && !isMove)
+    {
+        BookmarkHandle handle = 0;
+        std::string remote, code, message;
+        if (!ResolveFtpEndpoint(ctx, source, handle, remote, code, message))
+        {
+            Audit(ctx, tool, "error", source);
+            return Ok(ErrorResult(code, message));
+        }
+        OpResult dr = ctx.ftpOps->Download(handle, remote, dstSpec, flags, progress);
+        if (!dr.ok)
+        {
+            Audit(ctx, tool, "error", dr.errorCode);
+            return Ok(ErrorResult(dr.errorCode.empty() ? "ftpError" : dr.errorCode,
+                                  dr.message.empty() ? "download failed" : dr.message));
+        }
+        // Report the bytes actually landed on disk; the ftp transfer is not
+        // byte-compared, so verified stays false (honest, unlike a disk copy).
+        uint64_t landed = 0;
+        if (ctx.fileOps != nullptr)
+        {
+            StatResult st = ctx.fileOps->Stat(dstSpec);
+            if (st.ok && st.exists)
+                landed = st.size;
+        }
+        JsonValue ftpStructured = JsonValue::Object();
+        ftpStructured.Set("bytesCopied", JsonValue::Int(static_cast<long long>(landed)));
+        ftpStructured.Set("verified", JsonValue::Bool(false));
+        Audit(ctx, tool, "ok", source + " -> " + target, static_cast<long long>(landed));
+        return Ok(SuccessResult("copied", ftpStructured));
+    }
     if (srcSpec.kind == PathKind::Ftp || dstSpec.kind == PathKind::Ftp)
         return DoNotImplemented(tool, ctx);
     if (ctx.fileOps == nullptr)
