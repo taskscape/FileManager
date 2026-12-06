@@ -529,10 +529,11 @@ bool EqualsAsciiCi(const std::string& a, const std::string& b)
 // default FTP port 21) and, when the URL carries one, user. On a match fills
 // `handle` + `remotePath` and returns true. On failure returns false and sets a
 // tool-level code + message: "ftpUnavailable" (no FTP plug-in), "invalidPath"
-// (unparseable URL), or "interactiveRequired" when no saved bookmark covers the
-// host — headless cannot supply credentials for an unknown host (C.3.5). No URL
-// password is ever consulted (ParseFtpUrl drops it); the bookmark's stored
-// credential stays inside the FTP plug-in (D-05).
+// (unparseable URL), "tlsRequired" when an ftps:// URL matches only a plaintext
+// bookmark (never silently downgraded), or "interactiveRequired" when no saved
+// bookmark covers the host — headless cannot supply credentials for an unknown
+// host (C.3.5). No URL password is ever consulted (ParseFtpUrl drops it); the
+// bookmark's stored credential stays inside the FTP plug-in (D-05).
 bool ResolveFtpEndpoint(McpEngineContext& ctx, const std::string& raw, BookmarkHandle& handle,
                         std::string& remotePath, std::string& code, std::string& message)
 {
@@ -557,15 +558,33 @@ bool ResolveFtpEndpoint(McpEngineContext& ctx, const std::string& raw, BookmarkH
         return false;
     }
     const int effPort = parts.port != 0 ? parts.port : 21;
+    bool sawInsecureMatch = false; // host/port/user matched, but the bookmark is plain FTP
     for (const BookmarkInfo& b : bl.items)
     {
         if (!EqualsAsciiCi(b.host, parts.host) || b.port != effPort)
             continue;
         if (!parts.user.empty() && !EqualsAsciiCi(b.user, parts.user))
             continue;
+        // An ftps:// URL demands an encrypted control connection. Never silently
+        // fall back to a plaintext bookmark (protocol == 0) -- that would send the
+        // stored credential in the clear (mcp-spec.md D-05). Skip the plain match
+        // and remember it so the refusal explains why rather than looking like "no
+        // bookmark". A plain ftp:// URL (parts.secure == false) is unaffected.
+        if (parts.secure && b.protocol == 0)
+        {
+            sawInsecureMatch = true;
+            continue;
+        }
         handle = b.handle;
         remotePath = parts.remotePath;
         return true;
+    }
+    if (sawInsecureMatch)
+    {
+        code = "tlsRequired";
+        message = "ftps:// requires a TLS (FTPS) bookmark, but the saved bookmark for this host "
+                  "uses plain FTP; refusing to send the stored credential unencrypted";
+        return false;
     }
     code = "interactiveRequired";
     message = "no saved FTP bookmark matches the ftp path; open it interactively first";

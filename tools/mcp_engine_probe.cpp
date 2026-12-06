@@ -887,6 +887,53 @@ void RunPathConfinementTable(const mcp::McpEngineContext& base)
     }
 }
 
+// ftp:/ftps: endpoint routing and the ftps-downgrade guard (mcp-spec.md C.3.4,
+// D-05, C3). The canned FTP backend exposes an FTPS bookmark (ftp.example.com,
+// protocol 1) and a plaintext one (staging.example.com, protocol 0). An ftps://
+// URL that matches only a plaintext bookmark must be REFUSED ("tlsRequired"),
+// never silently downgraded to send the stored credential in the clear; a plain
+// ftp:// URL is unaffected, and an FTPS bookmark satisfies ftps://. "ftpError"
+// here just means the resolver admitted the URL and reached the stubbed (not-ok)
+// List backend -- i.e. the guard did NOT fire.
+void RunFtpEndpointTable(const mcp::McpEngineContext& base)
+{
+    std::printf("\nftp endpoint routing & ftps downgrade guard (C3)\n");
+
+    mcp::McpSession session(base);
+    TransportDouble boot;
+    session.Dispatch(
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})", boot);
+    session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
+
+    struct FtpCase
+    {
+        const char* name;
+        std::string params;     // the tools/call "params" object body
+        const char* expectCode; // stable tool-result code
+    };
+
+    std::vector<FtpCase> cases;
+    cases.push_back({"ftps to a plaintext bookmark is refused, not downgraded",
+                     R"({"name":"fs_list","arguments":{"path":"ftps://staging.example.com/pub"}})", "tlsRequired"});
+    cases.push_back({"ftps to an FTPS bookmark is admitted to the backend",
+                     R"({"name":"fs_list","arguments":{"path":"ftps://ftp.example.com/pub"}})", "ftpError"});
+    cases.push_back({"plain ftp to a plaintext bookmark still routes (guard does not fire)",
+                     R"({"name":"fs_list","arguments":{"path":"ftp://staging.example.com/pub"}})", "ftpError"});
+    cases.push_back({"ftps with no matching bookmark stays interactiveRequired",
+                     R"({"name":"fs_list","arguments":{"path":"ftps://nosuch.example.com/pub"}})", "interactiveRequired"});
+
+    int id = 300;
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        const FtpCase& c = cases[i];
+        TransportDouble t;
+        std::string frame = std::string(R"({"jsonrpc":"2.0","id":)") + std::to_string(id++) +
+                            R"(,"method":"tools/call","params":)" + c.params + "}";
+        session.Dispatch(frame, t);
+        Check(ToolResultCode(t.frames.back(), c.name) == c.expectCode, c.name);
+    }
+}
+
 // Progress reporting and cooperative cancellation (mcp-spec.md T2.2). Drives a
 // backend that reports progress and polls for a stop, and asserts: a tools/call
 // with a _meta.progressToken emits notifications/progress frames echoing that
@@ -1307,6 +1354,10 @@ int main()
     // enforced end to end through the dispatcher (mcp-spec.md C.3.4, C.6.3).
     RunPathUnitChecks();
     RunPathConfinementTable(context);
+
+    // ftp endpoint routing + the ftps-downgrade guard (C3): an ftps:// URL never
+    // silently resolves to a plaintext bookmark (mcp-spec.md C.3.4, D-05).
+    RunFtpEndpointTable(context);
 
     // Audit secret-redaction choke point (T4.3/D-05): URL userinfo stripped,
     // non-URL details untouched -- the complement to the audit sink's structural

@@ -156,12 +156,17 @@ bool ParseFtpUrl(const std::string& raw, FtpUrlParts& out)
 {
     out = FtpUrlParts{};
 
-    // Scheme (case-insensitive); the authority begins just past "://".
+    // Scheme (case-insensitive); the authority begins just past "://". Record
+    // whether the scheme was ftps: the resolver then refuses a plaintext bookmark
+    // rather than send the stored credential in the clear (mcp-spec.md D-05).
     size_t authStart;
     if (StartsWithCi(raw, "ftp://"))
         authStart = 6;
     else if (StartsWithCi(raw, "ftps://"))
+    {
         authStart = 7;
+        out.secure = true;
+    }
     else
         return false;
 

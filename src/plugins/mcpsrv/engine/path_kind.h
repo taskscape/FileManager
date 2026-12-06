@@ -58,12 +58,16 @@ struct FtpUrlParts
     std::string host;       // host or IPv4 literal (compare case-insensitively)
     int port = 0;           // explicit port, or 0 when the URL omitted it (caller applies the default)
     std::string remotePath; // the path within the host, always starting with '/'; "/" when none given
+    bool secure = false;    // true for an ftps:// URL: the control connection (hence the stored
+                            // credential) MUST be TLS-encrypted, so the resolver refuses a plaintext
+                            // bookmark rather than silently downgrading (mcp-spec.md D-05).
 };
 
 // Parses "ftp://[user[:password]@]host[:port][/remote...]" (scheme
-// case-insensitive, "ftps" too). Returns false for a non-ftp string or one with
-// no host. Purely lexical, standard-library only (engine invariant T0.2); an IPv6
-// literal authority is not supported (no saved bookmark uses one).
+// case-insensitive, "ftps" too; `out.secure` records which). Returns false for a
+// non-ftp string or one with no host. Purely lexical, standard-library only
+// (engine invariant T0.2); an IPv6 literal authority is not supported (no saved
+// bookmark uses one).
 bool ParseFtpUrl(const std::string& raw, FtpUrlParts& out);
 
 // Normalizes a disk path (local or UNC) to the engine's canonical confinement

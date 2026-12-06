@@ -600,6 +600,58 @@ public sealed class LiveFtpMcpUiTests : McpUiTestBase
         }
     }
 
+    [Test]
+    public async Task Ftps_url_to_a_plaintext_bookmark_is_refused_without_connecting()
+    {
+        // Security guard (C3): the seeded loopback bookmark is PLAIN FTP (anonymous,
+        // no TLS). An ftps:// URL that matches it by host:port must be REFUSED with
+        // "tlsRequired" rather than silently downgraded -- and because the refusal is
+        // a resolver-level policy decision, it happens before any FTP connection, so
+        // the stored credential is never put on the wire (mcp-spec.md D-05).
+        var contentRoot = Path.Combine(UiTestSettings.TestDataRoot, "live-ftp-mcp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(contentRoot);
+        File.WriteAllBytes(Path.Combine(contentRoot, "readme.txt"), ReadmeBytes); // a file a non-refused list would return
+
+        await using var server = new LoopbackFtpServer(contentRoot);
+
+        RestartFileManager(new Dictionary<string, string>
+        {
+            ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+        });
+
+        var (endpoint, token) = StartServer();
+        try
+        {
+            using var client = new McpLoopbackClient(endpoint, token);
+            Assert.That(client.Initialize(out _), Is.EqualTo(HttpStatusCode.OK), "initialize failed.");
+            client.NotifyInitialized();
+
+            WaitForLoopbackBookmarkHandle(client, server.Port);
+            string secureRoot = $"ftps://127.0.0.1:{server.Port}/";
+
+            var listed = client.CallTool("fs_list", new { path = secureRoot }, out var status);
+            Assert.That(status, Is.EqualTo(HttpStatusCode.OK),
+                        $"fs_list(ftps) was not answered. {client.DescribeLastExchange()}");
+            Assert.That(IsError(listed), Is.True,
+                        $"fs_list(ftps) to a plaintext bookmark should have been refused, but succeeded: {RawText(listed)}.");
+            Assert.That(ToolCode(listed), Is.EqualTo("tlsRequired"),
+                        $"fs_list(ftps) was refused with the wrong code: {ToolCode(listed)} ({RawText(listed)}).");
+
+            // The refusal precedes any FTP connection: the loopback server must have
+            // seen no LIST and no connection at all, proving the credential was never
+            // transmitted by a silent downgrade.
+            Assert.That(server.Commands.Any(c => c.StartsWith("LIST", StringComparison.Ordinal)), Is.False,
+                        $"A refused ftps request must not reach the server. Received: [{string.Join(" | ", server.Commands)}].");
+            Assert.That(server.ConnectionCount, Is.EqualTo(0),
+                        "The refused ftps request must not have opened an FTP connection.");
+        }
+        finally
+        {
+            StopServer();
+            TryDelete(contentRoot);
+        }
+    }
+
     // ------------------------------------------------------------ MCP result helpers
 
     private static bool StructuredBool(JsonElement result, string name) =>

@@ -49,6 +49,7 @@
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="ToolSchemaTests.cpp" />
     <ClCompile Include="PathConfinementTests.cpp" />
+    <ClCompile Include="FtpEndpointTests.cpp" />
     <ClCompile Include="RedactionTests.cpp" />
     <ClCompile Include="ProgressCancelTests.cpp" />
     <ClCompile Include="..\..\src\plugins\mcpsrv\engine\jsonrpc.cpp" />
