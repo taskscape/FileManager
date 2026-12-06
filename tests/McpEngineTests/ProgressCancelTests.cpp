@@ -150,7 +150,7 @@ ME_TEST(Overwrite, server_default_fills_only_an_omitted_flag_and_an_explicit_fla
         mcp::McpSession s(h.context);
         TransportDouble boot;
         s.Dispatch(
-            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})", boot);
         s.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
         TransportDouble t;
         std::string frame = std::string(R"({"jsonrpc":"2.0","id":600,"method":"tools/call","params":{"name":"fs_copy","arguments":)") +

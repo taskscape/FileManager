@@ -209,7 +209,7 @@ int main()
 
     const std::string kInit =
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{"
-        "\"protocolVersion\":\"2025-11-05\",\"capabilities\":{},"
+        "\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},"
         "\"clientInfo\":{\"name\":\"probe\",\"version\":\"1\"}}}";
 
     // --- Auth: no token, then a wrong token -> 401 + -32001, no dispatch. ---

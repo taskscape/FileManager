@@ -288,16 +288,20 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
     // transfer legs and the engine's std::filesystem cleanup agree even for a
     // non-ASCII temp path). If it cannot be resolved, tempDir stays empty and the
     // engine disables ftp->ftp rather than staging in an unexpected place.
-    wchar_t tempPathW[MAX_PATH];
-    DWORD tempLenW = GetTempPathW(MAX_PATH, tempPathW);
-    if (tempLenW > 0 && tempLenW < MAX_PATH)
+    DWORD tempNeedW = GetTempPathW(0, NULL); // required length incl. terminator; no fixed MAX_PATH buffer
+    if (tempNeedW > 0)
     {
-        int need = WideCharToMultiByte(CP_UTF8, 0, tempPathW, static_cast<int>(tempLenW), NULL, 0, NULL, NULL);
-        if (need > 0)
+        std::wstring tempPathW(tempNeedW, L'\0');
+        DWORD tempGotW = GetTempPathW(tempNeedW, &tempPathW[0]);
+        if (tempGotW > 0 && tempGotW < tempNeedW)
         {
-            std::string utf8(static_cast<size_t>(need), '\0');
-            WideCharToMultiByte(CP_UTF8, 0, tempPathW, static_cast<int>(tempLenW), &utf8[0], need, NULL, NULL);
-            endpointContext.tempDir = std::move(utf8); // keeps the trailing separator
+            int need = WideCharToMultiByte(CP_UTF8, 0, tempPathW.c_str(), static_cast<int>(tempGotW), NULL, 0, NULL, NULL);
+            if (need > 0)
+            {
+                std::string utf8(static_cast<size_t>(need), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, tempPathW.c_str(), static_cast<int>(tempGotW), &utf8[0], need, NULL, NULL);
+                endpointContext.tempDir = std::move(utf8); // keeps the trailing separator
+            }
         }
     }
     Endpoint = std::make_unique<mcp::CMcpHttpServer>(std::string(Token), endpointContext);
@@ -530,6 +534,14 @@ void CMcpServer::RunAcceptLoop(HANDLE stopEvent)
             DWORD rcvTimeoutMs = 15000;
             setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&rcvTimeoutMs,
                        sizeof(rcvTimeoutMs));
+            // Bound send() with the same policy: a client that stalls while reading
+            // the response would otherwise keep the TCP window full and pin this
+            // worker in WriteAll forever. On timeout send fails with WSAETIMEDOUT,
+            // which WriteAll already reports as a dropped connection -- the same
+            // stalled-peer guarantee SO_RCVTIMEO gives recv.
+            DWORD sndTimeoutMs = 15000;
+            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sndTimeoutMs,
+                       sizeof(sndTimeoutMs));
             if (Endpoint != NULL)
             {
                 mcp::CSocketByteChannel channel(client);

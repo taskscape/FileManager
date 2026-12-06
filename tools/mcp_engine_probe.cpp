@@ -603,7 +603,7 @@ void RunLifecycleTable(const mcp::McpEngineContext& context)
         mcp::McpSession s(context);
         TransportDouble t;
         s.Dispatch(
-            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", t);
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})", t);
         s.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", t);
         Check(s.InitializeSucceeded() && s.IsInitialized(), "the handshake completes before shutdown");
         s.Dispatch(R"({"jsonrpc":"2.0","id":2,"method":"shutdown"})", t);
@@ -630,7 +630,7 @@ void RunToolSchemaTable(const mcp::McpEngineContext& context)
     mcp::McpSession session(context);
     TransportDouble boot;
     session.Dispatch(
-        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})", boot);
     session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
 
     struct SchemaCase
@@ -834,7 +834,7 @@ void RunPathConfinementTable(const mcp::McpEngineContext& base)
     mcp::McpSession session(ctx);
     TransportDouble boot;
     session.Dispatch(
-        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})", boot);
     session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
 
     struct ConfineCase
@@ -930,7 +930,7 @@ void RunProgressCancelTable(const mcp::McpEngineContext& base)
     mcp::McpSession session(ctx);
     TransportDouble boot;
     session.Dispatch(
-        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})", boot);
     session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
 
     // 1) A progressToken yields progress notifications that echo it, then a
@@ -1016,7 +1016,7 @@ void RunDefaultOverwriteTable(const mcp::McpEngineContext& base)
         mcp::McpSession session(ctx);
         TransportDouble boot;
         session.Dispatch(
-            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})", boot);
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})", boot);
         session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
         TransportDouble t;
         std::string frame =
@@ -1067,7 +1067,7 @@ int main()
 
     // 1) initialize -----------------------------------------------------------
     session.Dispatch(
-        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})",
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})",
         transport);
     Check(transport.frames.size() == 1, "initialize produced exactly one reply frame");
     {
@@ -1077,7 +1077,7 @@ int main()
         if (result != nullptr)
         {
             const mcp::JsonValue* pv = Member(*result, "protocolVersion");
-            Check(pv != nullptr && pv->IsString() && pv->AsString() == "2025-11-05",
+            Check(pv != nullptr && pv->IsString() && pv->AsString() == "2025-11-25",
                   "initialize echoes the client's negotiated protocol version");
             const mcp::JsonValue* serverInfo = Member(*result, "serverInfo");
             const mcp::JsonValue* name = serverInfo != nullptr ? Member(*serverInfo, "name") : nullptr;

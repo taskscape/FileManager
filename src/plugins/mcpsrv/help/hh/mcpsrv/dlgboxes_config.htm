@@ -56,8 +56,9 @@ setting; see the <a href="../mcpsrv/using_security.htm">Security Model</a>.</dd>
 <h4>Audit log</h4>
 <dl>
 <dt><i>Log file</i></dt>
-<dd>Path of the append-only audit log. Leave empty to disable auditing. The log records
-each tool call but never a password or a full token.</dd>
+<dd>Path of the append-only audit log. Leave it empty to use a writable default location;
+auditing stays on while the server runs. The log records each tool call but never a
+password or a full token.</dd>
 
 <dt><i>Max log size (KB, 0 = no rotation)</i></dt>
 <dd>When the log reaches this size it is rotated. Enter 0 to let it grow without

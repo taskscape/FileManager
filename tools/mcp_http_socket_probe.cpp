@@ -358,7 +358,7 @@ int main()
     {
         const std::string kInit =
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{"
-            "\"protocolVersion\":\"2025-11-05\",\"capabilities\":{},"
+            "\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},"
             "\"clientInfo\":{\"name\":\"socket-probe\",\"version\":\"1\"}}}";
 
         const std::string esc = JsonEscape(tempDir);

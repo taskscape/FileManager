@@ -27,7 +27,7 @@ namespace
 // requested version is honored when it appears here; any other request is a
 // mismatch and the handshake reports kPreferredProtocolVersion instead (C.3.2).
 const char* const kSupportedProtocolVersions[] = {
-    kPreferredProtocolVersion, // 2025-11-05 — the server's preferred revision
+    kPreferredProtocolVersion, // 2025-11-25 — the server's preferred revision
     "2025-06-18",
     "2025-03-26",
     "2024-11-05",

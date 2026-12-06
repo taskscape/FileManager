@@ -46,7 +46,7 @@ internal sealed class McpLoopbackClient : IDisposable
     public HttpStatusCode Initialize(out string body)
     {
         const string frame = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"," +
-                             "\"params\":{\"protocolVersion\":\"2025-11-05\",\"capabilities\":{}," +
+                             "\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{}," +
                              "\"clientInfo\":{\"name\":\"ui-test\",\"version\":\"1.0\"}}}";
         var (status, headers, responseBody) = Post(frame);
         if (headers.TryGetValue("mcp-session-id", out var id) && !string.IsNullOrEmpty(id))

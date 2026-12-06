@@ -1670,9 +1670,14 @@ static __int64 FTPAutoListEntryUnixTime(const CFTPDate& date, const CFTPTime& ti
     st.wMinute = (WORD)time.Minute;
     st.wSecond = (WORD)time.Second;
     st.wMilliseconds = (WORD)time.Millisecond;
-    FILETIME localFt, utcFt;
-    if (!SystemTimeToFileTime(&st, &localFt) || !LocalFileTimeToFileTime(&localFt, &utcFt))
-        return 0; // an out-of-range date yields "unknown" rather than a wrong timestamp
+    // Convert the listing's local wall-clock to UTC with TzSpecificLocalTimeToSystemTime,
+    // which applies the DST offset in effect ON st's own date. LocalFileTimeToFileTime
+    // would instead apply only the host's *current* DST bias, skewing an off-season
+    // timestamp by an hour. An out-of-range date yields "unknown" rather than a wrong time.
+    SYSTEMTIME utcSt;
+    FILETIME utcFt;
+    if (!TzSpecificLocalTimeToSystemTime(NULL, &st, &utcSt) || !SystemTimeToFileTime(&utcSt, &utcFt))
+        return 0;
     ULARGE_INTEGER u;
     u.LowPart = utcFt.dwLowDateTime;
     u.HighPart = utcFt.dwHighDateTime;

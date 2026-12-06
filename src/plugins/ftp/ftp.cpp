@@ -507,8 +507,12 @@ static void SeedTestFtpBookmarkIfRequested()
         return;
 
     char isolated[8];
-    if (GetEnvironmentVariableA("FILEMANAGER_UI_ISOLATED", isolated, _countof(isolated)) == 0 ||
-        strcmp(isolated, "1") != 0)
+    // A value that fills or overflows the buffer makes GetEnvironmentVariableA
+    // return >= the buffer size while leaving the buffer undefined; bound the
+    // length before strcmp so the comparison never reads an unterminated buffer
+    // (mirrors the FILEMANAGER_UI_FTP_BOOKMARK length check below).
+    DWORD isolatedLen = GetEnvironmentVariableA("FILEMANAGER_UI_ISOLATED", isolated, _countof(isolated));
+    if (isolatedLen == 0 || isolatedLen >= _countof(isolated) || strcmp(isolated, "1") != 0)
         return;
 
     char spec[64];

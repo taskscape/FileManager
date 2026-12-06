@@ -47,7 +47,10 @@ constexpr const char* kServerVersion = "1.0.0";
 // The server's preferred MCP protocol revision: the newest it supports, echoed
 // when a client sends no version and returned to a client that requested an
 // unsupported one. The full supported set lives in mcp_session.cpp.
-constexpr const char* kPreferredProtocolVersion = "2025-11-05";
+// Must be a real published revision (modelcontextprotocol.io): 2025-11-25 is the
+// anniversary revision, corrected from a "2025-11-05" typo that no client would
+// ever send, so a client on the current revision no longer falls back.
+constexpr const char* kPreferredProtocolVersion = "2025-11-25";
 
 class McpSession : public IMcpDispatcher
 {

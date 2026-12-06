@@ -1018,31 +1018,52 @@ int ftpauto::MakeDir(int session, const char* remotePathUtf8)
     // at a throwaway EMPTY local directory: the remote directory is created and,
     // the source being empty, nothing is transferred into it. The CFTPOperation's
     // own disk listing enumerates the (empty) source, so no child item is needed.
-    char tempParent[MAX_PATH];
-    DWORD tpLen = GetTempPathA(MAX_PATH, tempParent);
-    if (tpLen == 0 || tpLen >= MAX_PATH)
+    // Resolve the process temp directory as UTF-8 -- the engine treats local
+    // transfer paths as UTF-8 (like the Download/Upload drivers above), and a
+    // non-ASCII %TEMP% must round-trip. GetTempPathW with a dynamically sized
+    // std::wstring avoids a fixed MAX_PATH buffer (prohibited repo-wide; the local
+    // transfer boundary stays variable-length, as the other drivers do).
+    std::wstring tempW;
+    DWORD tpNeed = GetTempPathW(0, NULL); // required length incl. terminator
+    if (tpNeed != 0)
+    {
+        tempW.resize(tpNeed);
+        DWORD tpGot = GetTempPathW(tpNeed, &tempW[0]);
+        if (tpGot == 0 || tpGot >= tpNeed)
+            tempW.clear();
+        else
+            tempW.resize(tpGot);
+    }
+    while (!tempW.empty() && (tempW.back() == L'\\' || tempW.back() == L'/'))
+        tempW.pop_back(); // SetOperationCopyMoveUpload appends '\' + leaf itself
+    std::string tempParent;
+    if (!tempW.empty())
+    {
+        int n = WideCharToMultiByte(CP_UTF8, 0, tempW.c_str(), (int)tempW.size(), NULL, 0, NULL, NULL);
+        if (n > 0)
+        {
+            tempParent.resize((size_t)n);
+            WideCharToMultiByte(CP_UTF8, 0, tempW.c_str(), (int)tempW.size(), &tempParent[0], n, NULL, NULL);
+        }
+    }
+    if (tempParent.empty())
     {
         memset(&sess, 0, sizeof(sess));
-        return ftpAutoLocalIOError;
+        return ftpAutoLocalIOError; // no usable temp directory to stage in
     }
-    while (tpLen > 0 && (tempParent[tpLen - 1] == '\\' || tempParent[tpLen - 1] == '/'))
-        tempParent[--tpLen] = 0; // SetOperationCopyMoveUpload appends '\' + leaf itself
 
-    char leaf[64];
-    char fullTemp[MAX_PATH];
-    BOOL made = FALSE;
+    // A unique empty staging directory. UTF-8 in, created through the plug-in's
+    // UTF-8 CreateDirectory wrapper so a non-ASCII %TEMP% works and the engine's
+    // own UTF-8 enumeration finds it.
+    std::string leaf, fullTemp;
+    bool made = false;
     for (int attempt = 0; attempt < 64 && !made; attempt++)
     {
-        _snprintf_s(leaf, _countof(leaf), _TRUNCATE, "mcpmkd_%lu_%llu_%d",
-                    (unsigned long)GetCurrentProcessId(),
-                    (unsigned long long)GetTickCount64(), attempt);
-        if (_snprintf_s(fullTemp, _countof(fullTemp), _TRUNCATE, "%s\\%s", tempParent, leaf) < 0)
-        {
-            memset(&sess, 0, sizeof(sess));
-            return ftpAutoLocalIOError; // the temp path would not fit
-        }
-        if (CreateDirectoryA(fullTemp, NULL))
-            made = TRUE;
+        leaf = "mcpmkd_" + std::to_string((unsigned long long)GetCurrentProcessId()) + "_" +
+               std::to_string((unsigned long long)GetTickCount64()) + "_" + std::to_string(attempt);
+        fullTemp = tempParent + "\\" + leaf;
+        if (CreateDirectoryUtf8Local(fullTemp.c_str(), NULL))
+            made = true;
         else if (GetLastError() != ERROR_ALREADY_EXISTS)
             break; // a real failure (not a name clash) -> stop retrying
     }
@@ -1068,7 +1089,7 @@ int ftpauto::MakeDir(int session, const char* remotePathUtf8)
             // rather than an error; the non-prompting SKIP policies keep the worker
             // from ever parking for input. No files are ever enqueued, so the file
             // conflict/retry constants are inert.
-            if (oper->SetOperationCopyMoveUpload(TRUE /*isCopy*/, tempParent, '\\',
+            if (oper->SetOperationCopyMoveUpload(TRUE /*isCopy*/, tempParent.c_str(), '\\',
                                                  FALSE /*srcPathCanChange*/, FALSE,
                                                  remoteDir, '/', FALSE, FALSE,
                                                  NULL /*asciiFileMasks*/, FALSE /*autodetectTrMode*/,
@@ -1091,7 +1112,7 @@ int ftpauto::MakeDir(int session, const char* remotePathUtf8)
                             // Source (SetItem path/name) = the empty local dir to
                             // explore; target (SetItemCopyMoveUploadExplore) = the
                             // remote parent + leaf to create.
-                            item->SetItem(-1, fqitUploadCopyExploreDir, sqisWaiting, ITEMPR_OK, tempParent, leaf);
+                            item->SetItem(-1, fqitUploadCopyExploreDir, sqisWaiting, ITEMPR_OK, tempParent.c_str(), leaf.c_str());
                             item->SetItemCopyMoveUploadExplore(remoteDir, remoteName, UPLOADTGTDIRSTATE_UNKNOWN);
                             if (queue->AddItem(item))
                                 ok = TRUE;
@@ -1122,7 +1143,7 @@ int ftpauto::MakeDir(int session, const char* remotePathUtf8)
             delete oper; // never added to the list
     }
 
-    RemoveDirectoryA(fullTemp);       // best-effort cleanup of the empty stage dir
-    memset(&sess, 0, sizeof(sess));   // wipe our copy of the decrypted password
+    RemoveDirectoryUtf8Local(fullTemp.c_str()); // best-effort cleanup of the empty stage dir
+    memset(&sess, 0, sizeof(sess));             // wipe our copy of the decrypted password
     return result;
 }

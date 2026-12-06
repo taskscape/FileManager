@@ -365,7 +365,7 @@ int main(int argc, char** argv)
             // 1) initialize -> a result with the handshake fields, over the proxy.
             const std::string kInit =
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{"
-                "\"protocolVersion\":\"2025-11-05\",\"capabilities\":{},"
+                "\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},"
                 "\"clientInfo\":{\"name\":\"stdio-proxy-probe\",\"version\":\"1\"}}}";
             Check(WriteLineToChild(child.toChild, kInit), "wrote initialize to the proxy's stdin");
             Check(ServeOneConnection(listenSock, server), "served the proxied initialize POST");

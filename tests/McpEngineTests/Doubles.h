@@ -311,7 +311,7 @@ inline bool ReplyIsResult(const std::string& frame)
 inline void CompleteHandshake(mcp::McpSession& session)
 {
     TransportDouble boot;
-    session.Dispatch(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-05"}})",
+    session.Dispatch(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})",
                      boot);
     session.Dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})", boot);
 }
