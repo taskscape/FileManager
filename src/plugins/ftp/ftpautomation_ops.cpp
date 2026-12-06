@@ -979,7 +979,150 @@ int ftpauto::Upload(int session, const char* localPathUtf8, const char* remotePa
     return result;
 }
 
-int ftpauto::MakeDir(int /*session*/, const char* /*remotePathUtf8*/)
+int ftpauto::MakeDir(int session, const char* remotePathUtf8)
 {
-    return ftpAutoNotImplemented; // wired in a later Phase 3 increment
+    if (remotePathUtf8 == NULL || remotePathUtf8[0] == 0)
+        return ftpAutoInvalidArg;
+
+    // Copy the session under the lock; the engine run below can take seconds and
+    // must not hold SessionsCS (identical discipline to the transfer methods).
+    CFtpAutoSession sess;
+    IFTPAutoProgress* sessProgress;
+    HANDLES(EnterCriticalSection(&SessionsCS));
+    CFtpAutoSession* found = FindSessionLocked(session);
+    if (found == NULL)
+    {
+        HANDLES(LeaveCriticalSection(&SessionsCS));
+        return ftpAutoInvalidArg;
+    }
+    sess = *found; // copies the decrypted password into our stack frame only
+    sessProgress = found->Progress;
+    HANDLES(LeaveCriticalSection(&SessionsCS));
+
+    // Remote target: parent directory + leaf (FTP '/' paths). The parent must
+    // already exist; the worker CWDs to it and issues MKD <leaf>. (Creating
+    // intermediate parents is a later refinement; a single level satisfies the
+    // acceptance case and the engine reports {created}.)
+    char remoteDir[FTP_MAX_PATH];
+    char remoteName[FTP_MAX_PATH];
+    if (!SplitRemotePath(remotePathUtf8, remoteDir, FTP_MAX_PATH, remoteName, FTP_MAX_PATH))
+    {
+        memset(&sess, 0, sizeof(sess));
+        return ftpAutoInvalidArg;
+    }
+
+    // The operation engine has no standalone "create directory" queue item: the
+    // only headless MKD path is an upload-explore of a LOCAL directory, whose
+    // worker (operatsa.cpp fwssWorkUploadCreateDir) CWDs to the target parent and
+    // sends MKD for the target leaf before descending. So point an upload-explore
+    // at a throwaway EMPTY local directory: the remote directory is created and,
+    // the source being empty, nothing is transferred into it. The CFTPOperation's
+    // own disk listing enumerates the (empty) source, so no child item is needed.
+    char tempParent[MAX_PATH];
+    DWORD tpLen = GetTempPathA(MAX_PATH, tempParent);
+    if (tpLen == 0 || tpLen >= MAX_PATH)
+    {
+        memset(&sess, 0, sizeof(sess));
+        return ftpAutoLocalIOError;
+    }
+    while (tpLen > 0 && (tempParent[tpLen - 1] == '\\' || tempParent[tpLen - 1] == '/'))
+        tempParent[--tpLen] = 0; // SetOperationCopyMoveUpload appends '\' + leaf itself
+
+    char leaf[64];
+    char fullTemp[MAX_PATH];
+    BOOL made = FALSE;
+    for (int attempt = 0; attempt < 64 && !made; attempt++)
+    {
+        _snprintf_s(leaf, _countof(leaf), _TRUNCATE, "mcpmkd_%lu_%llu_%d",
+                    (unsigned long)GetCurrentProcessId(),
+                    (unsigned long long)GetTickCount64(), attempt);
+        if (_snprintf_s(fullTemp, _countof(fullTemp), _TRUNCATE, "%s\\%s", tempParent, leaf) < 0)
+        {
+            memset(&sess, 0, sizeof(sess));
+            return ftpAutoLocalIOError; // the temp path would not fit
+        }
+        if (CreateDirectoryA(fullTemp, NULL))
+            made = TRUE;
+        else if (GetLastError() != ERROR_ALREADY_EXISTS)
+            break; // a real failure (not a name clash) -> stop retrying
+    }
+    if (!made)
+    {
+        memset(&sess, 0, sizeof(sess));
+        return ftpAutoLocalIOError; // could not stage an empty source directory
+    }
+
+    int result = ftpAutoInternalError;
+    CFTPOperation* oper = new CFTPOperation;
+    if (oper != NULL)
+    {
+        oper->SetEncryptControlConnection(sess.EncryptControlConnection);
+        oper->SetEncryptDataConnection(sess.EncryptDataConnection);
+        oper->SetCompressData(sess.CompressData);
+        if (ApplyConnection(oper, sess))
+        {
+            char subject[FTP_MAX_PATH + 32];
+            _snprintf_s(subject, _countof(subject), _TRUNCATE, "mkdir \"%s\"", remoteName);
+            oper->SetBasicData(subject, sess.ServerType[0] != 0 ? sess.ServerType : NULL);
+            // DIRALREADYEXISTS_JOIN makes an existing target a (idempotent) success
+            // rather than an error; the non-prompting SKIP policies keep the worker
+            // from ever parking for input. No files are ever enqueued, so the file
+            // conflict/retry constants are inert.
+            if (oper->SetOperationCopyMoveUpload(TRUE /*isCopy*/, tempParent, '\\',
+                                                 FALSE /*srcPathCanChange*/, FALSE,
+                                                 remoteDir, '/', FALSE, FALSE,
+                                                 NULL /*asciiFileMasks*/, FALSE /*autodetectTrMode*/,
+                                                 FALSE /*useAsciiTransferMode*/,
+                                                 CANNOTCREATENAME_SKIP, CANNOTCREATENAME_SKIP,
+                                                 FILEALREADYEXISTS_SKIP, DIRALREADYEXISTS_JOIN,
+                                                 RETRYONCREATFILE_SKIP, RETRYONRESUMFILE_SKIP,
+                                                 ASCIITRFORBINFILE_IGNORE))
+            {
+                int operUID = -1;
+                if (FTPOperationsList.AddOperation(oper, &operUID))
+                {
+                    BOOL ok = FALSE;
+                    CFTPQueue* queue = new CFTPQueue;
+                    if (queue != NULL)
+                    {
+                        CFTPQueueItemCopyMoveUploadExplore* item = new CFTPQueueItemCopyMoveUploadExplore;
+                        if (item != NULL)
+                        {
+                            // Source (SetItem path/name) = the empty local dir to
+                            // explore; target (SetItemCopyMoveUploadExplore) = the
+                            // remote parent + leaf to create.
+                            item->SetItem(-1, fqitUploadCopyExploreDir, sqisWaiting, ITEMPR_OK, tempParent, leaf);
+                            item->SetItemCopyMoveUploadExplore(remoteDir, remoteName, UPLOADTGTDIRSTATE_UNKNOWN);
+                            if (queue->AddItem(item))
+                                ok = TRUE;
+                            else
+                                delete item;
+                        }
+                        if (ok)
+                        {
+                            oper->SetChildItems(queue->GetCount(), 0, 0, 0);
+                            oper->SetQueue(queue);
+                            queue = NULL;
+                        }
+                        else
+                            delete queue;
+                    }
+                    if (ok)
+                        result = RunHeadlessOperation(operUID, oper, sess.MaxConcurrentConnections, sessProgress);
+                    else
+                    {
+                        FTPOperationsList.DeleteOperation(operUID, TRUE);
+                        result = ftpAutoInternalError;
+                    }
+                    oper = NULL; // owned by FTPOperationsList now
+                }
+            }
+        }
+        if (oper != NULL)
+            delete oper; // never added to the list
+    }
+
+    RemoveDirectoryA(fullTemp);       // best-effort cleanup of the empty stage dir
+    memset(&sess, 0, sizeof(sess));   // wipe our copy of the decrypted password
+    return result;
 }

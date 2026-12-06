@@ -451,6 +451,52 @@ public sealed class LiveFtpMcpUiTests : McpUiTestBase
         }
     }
 
+    [Test]
+    public async Task Fs_mkdir_creates_a_directory_on_the_loopback_over_an_ftp_url()
+    {
+        // fs_mkdir on an ftp: path creates a remote directory (T3.3). The headless
+        // driver has no standalone MKD queue item, so it drives an upload-explore of
+        // an empty staging dir; the worker CWDs to the parent and issues MKD. The
+        // server must receive MKD, the backing directory must appear, and the result
+        // must report created:true.
+        var contentRoot = Path.Combine(UiTestSettings.TestDataRoot, "live-ftp-mcp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(contentRoot);
+
+        await using var server = new LoopbackFtpServer(contentRoot);
+
+        RestartFileManager(new Dictionary<string, string>
+        {
+            ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+        });
+
+        var (endpoint, token) = StartServer();
+        try
+        {
+            using var client = new McpLoopbackClient(endpoint, token);
+            Assert.That(client.Initialize(out _), Is.EqualTo(HttpStatusCode.OK), "initialize failed.");
+            client.NotifyInitialized();
+
+            WaitForLoopbackBookmarkHandle(client, server.Port);
+            string target = $"ftp://127.0.0.1:{server.Port}/newdir";
+
+            var made = client.CallTool("fs_mkdir", new { path = target }, out var status);
+            Assert.That(status, Is.EqualTo(HttpStatusCode.OK), $"fs_mkdir(ftp) was not answered. {client.DescribeLastExchange()}");
+            Assert.That(IsError(made), Is.False,
+                        $"fs_mkdir(ftp) reported an error: {ToolCode(made)} ({RawText(made)}). Server received: [{string.Join(" | ", server.Commands)}].");
+            Assert.That(StructuredFlag(made, "created"), Is.True, "fs_mkdir(ftp) did not report created:true.");
+
+            Assert.That(Directory.Exists(Path.Combine(contentRoot, "newdir")), Is.True,
+                        $"The remote mkdir did not create the backing directory. Server received: [{string.Join(" | ", server.Commands)}].");
+            Assert.That(server.Commands.Any(c => c.StartsWith("MKD", StringComparison.Ordinal)), Is.True,
+                        $"The loopback server never received an MKD command. Received: [{string.Join(" | ", server.Commands)}].");
+        }
+        finally
+        {
+            StopServer();
+            TryDelete(contentRoot);
+        }
+    }
+
     // ------------------------------------------------------------ MCP result helpers
 
     private static bool StructuredBool(JsonElement result, string name) =>

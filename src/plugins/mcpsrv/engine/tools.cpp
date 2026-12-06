@@ -728,10 +728,34 @@ ToolCallOutcome DoFsMkdir(const JsonValue& args, McpEngineContext& ctx)
 {
     const std::string& path = ArgString(args, "path");
     PathSpec spec = MakePathSpec(path);
-    if (spec.kind != PathKind::Disk)
+    if (spec.kind == PathKind::Unknown)
     {
         Audit(ctx, "fs_mkdir", "rejected", "invalidPath");
-        return Ok(ErrorResult("invalidPath", "fs_mkdir requires a disk path"));
+        return Ok(ErrorResult("invalidPath", "path is not a recognized disk or ftp path"));
+    }
+    if (spec.kind == PathKind::Ftp)
+    {
+        // Remote mkdir over the FTP automation ABI (T3.3, C.4.3). Confinement is
+        // the bookmark set, not the disk allowlist (as with the other ftp tools):
+        // resolve the ftp URL to a saved bookmark + remote path, then create.
+        BookmarkHandle handle = 0;
+        std::string remotePath, code, message;
+        if (!ResolveFtpEndpoint(ctx, path, handle, remotePath, code, message))
+        {
+            Audit(ctx, "fs_mkdir", "error", path);
+            return Ok(ErrorResult(code, message));
+        }
+        OpResult r = ctx.ftpOps->MakeDir(handle, remotePath);
+        if (!r.ok)
+        {
+            Audit(ctx, "fs_mkdir", "error", r.errorCode);
+            return Ok(ErrorResult(r.errorCode.empty() ? "ftpError" : r.errorCode,
+                                  r.message.empty() ? "mkdir failed" : r.message));
+        }
+        JsonValue structured = JsonValue::Object();
+        structured.Set("created", JsonValue::Bool(r.flag));
+        Audit(ctx, "fs_mkdir", "ok", path);
+        return Ok(SuccessResult("created", structured));
     }
     // mkdir is a write: confine the target to the allowlist (T1.4, C.6.3).
     ToolCallOutcome denied;
