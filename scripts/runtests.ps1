@@ -65,6 +65,9 @@ $nativeSafetyProject = Join-Path $repositoryRoot 'tests\NativeSafetyTests\Native
 $pictViewEngineProject = Join-Path $repositoryRoot 'tests\PictViewEngineTests\PictViewEngineTests.vcxproj'
 # Delivery Handoff's host-independent engine has its own console test host (handoff-spec.md C.12.1).
 $handoffEngineProject = Join-Path $repositoryRoot 'tests\HandoffEngineTests\HandoffEngineTests.vcxproj'
+# The MCP server's host-independent protocol engine likewise has its own console
+# test host, driven entirely against the host seams (mcp-spec.md C.10.1, T7.1).
+$mcpEngineProject = Join-Path $repositoryRoot 'tests\McpEngineTests\McpEngineTests.vcxproj'
 $failures = [System.Collections.Generic.List[string]]::new()
 $passed = [System.Collections.Generic.List[string]]::new()
 $skipped = [System.Collections.Generic.List[string]]::new()
@@ -527,6 +530,50 @@ function Invoke-HandoffEngineTests {
     & $testExecutable
     if ($LASTEXITCODE -ne 0) {
         throw "The Handoff engine tests failed with exit code $LASTEXITCODE."
+    }
+}
+
+function Invoke-McpEngineTests {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$DeveloperCommand,
+        [Parameter(Mandatory = $true)]
+        # The MCP engine coverage shares the single supported VS 2026 toolchain.
+        [ValidateSet('v145')]
+        [string]$Toolset
+    )
+
+    if (-not (Test-Path -LiteralPath $mcpEngineProject -PathType Leaf)) {
+        throw "The MCP engine test project was not found: $mcpEngineProject"
+    }
+
+    # The MCP protocol engine (framing, lifecycle, tool schema, path confinement,
+    # guards, redaction) is host-independent, so its cases link into a console host
+    # and run against in-memory seam doubles with no plug-in host, sockets, or FTP
+    # plug-in (mcp-spec.md C.10.1). Build it exactly as the Handoff engine tests, on
+    # the same bounded dual-architecture VS 2026 environment, for parity.
+    #
+    # CI parity (mcp-spec.md C.10.4, AGENTS.md): like its sibling native engine-test
+    # projects (HandoffEngineTests/PictViewEngineTests/NativeSafetyTests), this
+    # console suite runs in runtests.ps1 only; .github/workflows/pr-msbuild.yml gates
+    # the identical engine translation units through the test-mcp-engine.ps1 boundary
+    # probe, whose tables are a superset of these cases, so CI loses no coverage.
+    $bootstrapPath = Get-VisualStudioBootstrapPath
+    $environmentPreamble = Get-VisualStudioCleanEnvironmentPreamble
+    $buildCommand = $environmentPreamble + ' && set "PATH=' + $bootstrapPath + '" && call "' + $DeveloperCommand + '" -arch=x86 -host_arch=x64 && msbuild "' + $mcpEngineProject +
+        '" /m:' + $MaxBuildNodes + ' /t:Build /p:Configuration=Debug /p:Platform=x64 /p:PlatformToolset=' + $Toolset + ' /nr:false'
+    & $env:ComSpec /d /s /c $buildCommand
+    if ($LASTEXITCODE -ne 0) {
+        throw "Building the MCP engine tests failed with exit code $LASTEXITCODE."
+    }
+
+    $testExecutable = Join-Path $repositoryRoot 'tests\McpEngineTests\x64\Debug\McpEngineTests.exe'
+    if (-not (Test-Path -LiteralPath $testExecutable -PathType Leaf)) {
+        throw "The MCP engine test executable was not produced: $testExecutable"
+    }
+    & $testExecutable
+    if ($LASTEXITCODE -ne 0) {
+        throw "The MCP engine tests failed with exit code $LASTEXITCODE."
     }
 }
 
@@ -1061,6 +1108,10 @@ $handoffEngineAction = {
     Invoke-HandoffEngineTests -DeveloperCommand $vsDevCmd -Toolset $PlatformToolset
 }
 Invoke-AutomatedCheck -Name 'HandoffEngineTests (Debug x64)' -Action $handoffEngineAction
+$mcpEngineAction = {
+    Invoke-McpEngineTests -DeveloperCommand $vsDevCmd -Toolset $PlatformToolset
+}
+Invoke-AutomatedCheck -Name 'McpEngineTests (Debug x64)' -Action $mcpEngineAction
 $builtUiExecutable = Resolve-UiTestArtifact -BuildDirectory $uiBuildDirectory -FileName 'salamand.exe'
 $null = Stage-UiTestCrashReporter -ExecutablePath $builtUiExecutable -BuildDirectory $uiBuildDirectory
 $builtSqliteDll = Resolve-UiTestArtifact -BuildDirectory $uiBuildDirectory -FileName 'sqlite.dll'

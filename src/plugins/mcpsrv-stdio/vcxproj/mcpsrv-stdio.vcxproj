@@ -61,9 +61,18 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
+      <!-- The proxy ships in the installer payload and is audited by
+           tools/audit-pe-hardening.ps1 exactly like every other Release PE, so it
+           must advertise the same mitigations. Control Flow Guard is explicit
+           here; Dynamic base, NX, High-Entropy VA, and CET come from the linker
+           defaults plus /CETCOMPAT below (mcp-spec.md C.12 / T7.4). -->
+      <ControlFlowGuard>Guard</ControlFlowGuard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
+      <!-- CET shadow-stack compatibility: an x64 Release hardening contract the
+           PE audit requires (CETCompat is not a linker default). -->
+      <CETCompat>true</CETCompat>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">

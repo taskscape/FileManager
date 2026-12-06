@@ -163,7 +163,14 @@ $requiredPluginPayloads = @(
     # Publishing and both supported languages must be present in the installer payload.
     'infostacker\infostacker.spl',
     'infostacker\lang\english.slg',
-    'infostacker\lang\polish.slg'
+    'infostacker\lang\polish.slg',
+    # The MCP server ships with the product; its plug-in, both language modules, and
+    # the stdio proxy it spawns must all survive staging. The proxy is built into this
+    # plug-in folder by tools\build-release-installer.ps1 (mcp-spec.md T5.1 / T7.4).
+    'mcpsrv\mcpsrv.spl',
+    'mcpsrv\lang\english.slg',
+    'mcpsrv\lang\polish.slg',
+    'mcpsrv\mcpsrv-stdio.exe'
 )
 $missingPluginPayloads = @($requiredPluginPayloads |
     Where-Object { -not (Test-Path -LiteralPath (Join-Path $pluginsDirectory $_) -PathType Leaf) })

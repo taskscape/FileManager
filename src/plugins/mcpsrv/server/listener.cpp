@@ -507,6 +507,23 @@ void CMcpServer::RunAcceptLoop(HANDLE stopEvent)
                 Endpoint->HandleConnection(channel);
                 InterlockedDecrement(&OpsInFlight);
             }
+            // Graceful close so the loopback client is guaranteed to receive the
+            // complete response and a clean FIN: half-close the send side, then
+            // briefly drain the peer's FIN / any trailing bytes before the hard
+            // close. Calling closesocket() while the socket still holds unread
+            // inbound data makes Windows abort the connection with an RST, which a
+            // conformant HTTP client surfaces as a lost response / "connection reset"
+            // instead of the real status line. A bounded drain keeps a client that
+            // fails to close after Connection: close from pinning this worker.
+            shutdown(client, SD_SEND);
+            DWORD drainTimeoutMs = 2000;
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&drainTimeoutMs,
+                       sizeof(drainTimeoutMs));
+            char drain[512];
+            while (recv(client, drain, (int)sizeof(drain), 0) > 0)
+            {
+                // Discard: after Connection: close we expect only the peer's FIN.
+            }
             closesocket(client);
         }
     }

@@ -213,6 +213,27 @@ internal static class NativeCommands
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetWindowLongPtr(nint windowHandle, int index);
 
+    [DllImport("user32.dll")]
+    private static extern nint GetParent(nint windowHandle);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        internal int cbSize;
+        internal uint flags;
+        internal nint hwndActive;
+        internal nint hwndFocus;
+        internal nint hwndCapture;
+        internal nint hwndMenuOwner;
+        internal nint hwndMoveSize;
+        internal nint hwndCaret;
+        internal Rect rcCaret;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+
     internal static void OpenConfiguration(nint windowHandle)
     {
         TraceAction("open-configuration", windowHandle);
@@ -672,6 +693,67 @@ internal static class NativeCommands
                 ClickDialogButton(windowHandle, 2);
             }
         }
+    }
+
+    internal static void SetFolderPickerPath(nint picker, string path)
+    {
+        // The Windows common item dialog (IFileOpenDialog) exposes its file-name
+        // field as a DirectUI "Edit" whose UIA ValuePattern.SetValue can hang
+        // cross-process (observed as a UIA timeout on this Windows build), so write
+        // the path natively with WM_SETTEXT. Prefer the Edit nested in the file-name
+        // "ComboBox" (the deterministic structure), then the control that holds focus
+        // when the picker opens, then any visible Edit as a last resort.
+        var editHandle = FindFolderPickerEdit(picker);
+        if (editHandle == 0)
+            throw new InvalidOperationException("The folder picker did not expose a native file-name edit.");
+        TraceAction("set-folder-picker-path", picker, $"path={QuoteForTrace(path)}");
+        SendMessageText(editHandle, WmSetText, 0, path);
+    }
+
+    private static nint FindFolderPickerEdit(nint picker)
+    {
+        // The file-name edit is the Edit child of the dialog's file-name ComboBox.
+        nint comboEdit = 0;
+        EnumChildWindows(picker, (childHandle, _) =>
+        {
+            if (IsWindowClass(childHandle, "Edit") && IsWindowVisible(childHandle) &&
+                IsWindowClass(GetParent(childHandle), "ComboBox"))
+            {
+                comboEdit = childHandle;
+                return false;
+            }
+            return true;
+        }, 0);
+        if (comboEdit != 0)
+            return comboEdit;
+
+        // Fallback: the control that holds focus when the picker opens is its file-name edit.
+        var threadId = GetWindowThreadProcessId(picker, out _);
+        var info = new GuiThreadInfo { cbSize = Marshal.SizeOf<GuiThreadInfo>() };
+        if (GetGUIThreadInfo(threadId, ref info) && info.hwndFocus != 0 && IsWindowClass(info.hwndFocus, "Edit"))
+            return info.hwndFocus;
+
+        // Last resort: the first visible Edit anywhere in the picker.
+        nint anyEdit = 0;
+        EnumChildWindows(picker, (childHandle, _) =>
+        {
+            if (IsWindowClass(childHandle, "Edit") && IsWindowVisible(childHandle))
+            {
+                anyEdit = childHandle;
+                return false;
+            }
+            return true;
+        }, 0);
+        return anyEdit;
+    }
+
+    private static bool IsWindowClass(nint handle, string className)
+    {
+        if (handle == 0)
+            return false;
+        var buffer = new char[64];
+        var length = GetClassName(handle, buffer, buffer.Length);
+        return length > 0 && string.Equals(new string(buffer, 0, length), className, StringComparison.Ordinal);
     }
 
     private static nint FindDialogControl(nint dialogHandle, int controlId)

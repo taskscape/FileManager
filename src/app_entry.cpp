@@ -2742,12 +2742,15 @@ FIND_NEW_SLG_FILE:
 
                         if (IsFileManagerUiTestSandboxRequested())
                         {
-                            // The UI suite invokes FTP and Delivery Handoff commands directly;
-                            // eagerly assign their otherwise lazy owner-drawn-menu IDs only in its sandbox.
+                            // The UI suite invokes FTP, Delivery Handoff, Infostacker, and MCP Server
+                            // commands directly; eagerly assign their otherwise lazy owner-drawn-menu IDs
+                            // only in its sandbox so WaitForPluginCommand can resolve each plug-in's SUID
+                            // without opening the Plugins menu.
                             CMenuPopup* pluginsMenu =
                                 (CMenuPopup*)MainMenu.GetSubMenu(CML_PLUGINS, FALSE);
-                            // Publish commands participate in the same isolated command discovery as FTP and Handoff.
-                            static const char* const uiTestPlugins[] = {"ftp.spl", "handoff.spl", "infostacker.spl"};
+                            // Every menu-driven plug-in the UI tests drive must appear here; mcpsrv.spl is
+                            // included for McpServerUiTests, which posts its Start/Stop/Configuration SUIDs.
+                            static const char* const uiTestPlugins[] = {"ftp.spl", "handoff.spl", "infostacker.spl", "mcpsrv.spl"};
                             Plugins.InitUiTestPluginMenuItems(MainWindow->HWindow, pluginsMenu, uiTestPlugins,
                                                               (int)_countof(uiTestPlugins));
                         }
