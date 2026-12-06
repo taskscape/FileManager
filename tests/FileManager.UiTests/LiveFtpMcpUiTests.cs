@@ -497,6 +497,109 @@ public sealed class LiveFtpMcpUiTests : McpUiTestBase
         }
     }
 
+    [Test]
+    public async Task Fs_copy_ftp_to_ftp_stages_through_a_temp_file_on_the_same_bookmark()
+    {
+        // ftp -> ftp has no server-side (FXP) transfer, so the engine stages through
+        // a bounded host temp file: download the source, upload the scratch copy to
+        // the target, remove the scratch (T3.3). A same-bookmark copy exercises the
+        // whole path; the source must survive (copy, not move) and the target must
+        // gain the exact bytes, with the server seeing both RETR and STOR.
+        var contentRoot = Path.Combine(UiTestSettings.TestDataRoot, "live-ftp-mcp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(contentRoot);
+        var payload = Enumerable.Range(0, 3072).Select(index => (byte)((index * 11) % 251)).ToArray();
+        var sourceBacking = Path.Combine(contentRoot, "src.bin");
+        File.WriteAllBytes(sourceBacking, payload);
+
+        await using var server = new LoopbackFtpServer(contentRoot);
+
+        RestartFileManager(new Dictionary<string, string>
+        {
+            ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+        });
+
+        var (endpoint, token) = StartServer();
+        try
+        {
+            using var client = new McpLoopbackClient(endpoint, token);
+            Assert.That(client.Initialize(out _), Is.EqualTo(HttpStatusCode.OK), "initialize failed.");
+            client.NotifyInitialized();
+
+            WaitForLoopbackBookmarkHandle(client, server.Port);
+            string baseUrl = $"ftp://127.0.0.1:{server.Port}/";
+
+            var copied = client.CallTool("fs_copy", new { source = baseUrl + "src.bin", target = baseUrl + "dst.bin" }, out var status);
+            Assert.That(status, Is.EqualTo(HttpStatusCode.OK), $"fs_copy(ftp->ftp) was not answered. {client.DescribeLastExchange()}");
+            Assert.That(IsError(copied), Is.False,
+                        $"fs_copy(ftp->ftp) reported an error: {ToolCode(copied)} ({RawText(copied)}). Server received: [{string.Join(" | ", server.Commands)}].");
+
+            var landed = Path.Combine(contentRoot, "dst.bin");
+            Assert.That(File.Exists(landed), Is.True, "The ftp->ftp copy did not produce the target.");
+            Assert.That(File.ReadAllBytes(landed), Is.EqualTo(payload), "The relayed bytes differ from the source.");
+            Assert.That(File.Exists(sourceBacking), Is.True, "A copy must leave the remote source in place.");
+            Assert.That(StructuredLong(copied, "bytesCopied"), Is.EqualTo(payload.Length), "bytesCopied did not equal the staged size.");
+
+            Assert.That(server.Commands.Any(c => c.StartsWith("RETR", StringComparison.Ordinal)), Is.True, "No RETR (download leg) was received.");
+            Assert.That(server.Commands.Any(c => c.StartsWith("STOR", StringComparison.Ordinal)), Is.True, "No STOR (upload leg) was received.");
+        }
+        finally
+        {
+            StopServer();
+            TryDelete(contentRoot);
+        }
+    }
+
+    [Test]
+    public async Task Fs_move_ftp_to_ftp_relocates_within_the_bookmark_and_removes_the_source()
+    {
+        // A same-bookmark ftp -> ftp fs_move stages like the copy, then removes the
+        // remote source (copy + delete): the target gains the bytes and the source
+        // is gone, with the server seeing RETR, STOR and DELE (T3.3).
+        var contentRoot = Path.Combine(UiTestSettings.TestDataRoot, "live-ftp-mcp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(contentRoot);
+        var payload = Enumerable.Range(0, 2560).Select(index => (byte)((index * 13) % 251)).ToArray();
+        var sourceBacking = Path.Combine(contentRoot, "movesrc.bin");
+        File.WriteAllBytes(sourceBacking, payload);
+
+        await using var server = new LoopbackFtpServer(contentRoot);
+
+        RestartFileManager(new Dictionary<string, string>
+        {
+            ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+        });
+
+        var (endpoint, token) = StartServer();
+        try
+        {
+            using var client = new McpLoopbackClient(endpoint, token);
+            Assert.That(client.Initialize(out _), Is.EqualTo(HttpStatusCode.OK), "initialize failed.");
+            client.NotifyInitialized();
+
+            WaitForLoopbackBookmarkHandle(client, server.Port);
+            string baseUrl = $"ftp://127.0.0.1:{server.Port}/";
+
+            var moved = client.CallTool("fs_move", new { source = baseUrl + "movesrc.bin", target = baseUrl + "movedst.bin" }, out var status);
+            Assert.That(status, Is.EqualTo(HttpStatusCode.OK), $"fs_move(ftp->ftp) was not answered. {client.DescribeLastExchange()}");
+            Assert.That(IsError(moved), Is.False,
+                        $"fs_move(ftp->ftp) reported an error: {ToolCode(moved)} ({RawText(moved)}). Server received: [{string.Join(" | ", server.Commands)}].");
+            Assert.That(StructuredFlag(moved, "moved"), Is.True, "fs_move(ftp->ftp) did not report moved:true.");
+
+            var landed = Path.Combine(contentRoot, "movedst.bin");
+            Assert.That(File.Exists(landed), Is.True, "The ftp->ftp move did not produce the target.");
+            Assert.That(File.ReadAllBytes(landed), Is.EqualTo(payload), "The relayed bytes differ from the source.");
+            Assert.That(File.Exists(sourceBacking), Is.False, "The move did not remove the remote source.");
+
+            Assert.That(server.Commands.Any(c => c.StartsWith("RETR", StringComparison.Ordinal)), Is.True, "No RETR (download leg) was received.");
+            Assert.That(server.Commands.Any(c => c.StartsWith("STOR", StringComparison.Ordinal)), Is.True, "No STOR (upload leg) was received.");
+            Assert.That(server.Commands.Any(c => c.StartsWith("DELE", StringComparison.Ordinal)), Is.True, "No DELE (source removal) was received.");
+        }
+        finally
+        {
+            StopServer();
+            TryDelete(contentRoot);
+        }
+    }
+
     // ------------------------------------------------------------ MCP result helpers
 
     private static bool StructuredBool(JsonElement result, string name) =>

@@ -25,6 +25,9 @@
 
 #include "path_kind.h"
 
+#include <atomic>
+#include <chrono>
+#include <filesystem>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -569,6 +572,49 @@ bool ResolveFtpEndpoint(McpEngineContext& ctx, const std::string& raw, BookmarkH
     return false;
 }
 
+// Build a disk PathSpec for a unique scratch file under 'tempDir', used only for
+// bounded ftp<->ftp staging (T3.3). Only 'raw' and 'kind' are set: the disk
+// backend normalizes 'raw' when 'normalized' is empty, and the scratch path is
+// internal, so it is deliberately never run through the allowlist. The name
+// carries the target leaf (for readable logs) behind a per-process-unique prefix
+// so two concurrent transfers never collide; the atomic counter makes the
+// increment race-free, and the steady-clock seed keeps names distinct across
+// process restarts (a stale same-name file is harmless: the download overwrites).
+// Construct a filesystem path from a UTF-8 byte string without the deprecated
+// u8path (C++20+) and without an aliasing cast: copy each byte into a char8_t
+// string, whose filesystem::path ctor is defined to interpret UTF-8. Used only
+// for the internal ftp<->ftp staging file, which the engine sizes and removes
+// directly (std-lib only, host-independent) rather than through the fileOps
+// backend -- that backend confines every path to the allowlist (defence in
+// depth), so it would refuse a scratch path outside every configured root.
+std::filesystem::path Utf8Path(const std::string& utf8)
+{
+    std::u8string s;
+    s.reserve(utf8.size());
+    for (unsigned char c : utf8)
+        s.push_back(static_cast<char8_t>(c));
+    return std::filesystem::path(s);
+}
+
+PathSpec MakeStagingSpec(const std::string& tempDir, const std::string& remote)
+{
+    std::string dir = tempDir;
+    if (!dir.empty() && dir.back() != '\\' && dir.back() != '/')
+        dir.push_back('\\');
+    size_t slash = remote.find_last_of('/');
+    std::string leaf = (slash == std::string::npos) ? remote : remote.substr(slash + 1);
+    if (leaf.empty())
+        leaf = "stage";
+    static std::atomic<unsigned long long> seq{0};
+    const unsigned long long n = seq.fetch_add(1, std::memory_order_relaxed);
+    const unsigned long long seed =
+        static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count());
+    PathSpec spec;
+    spec.kind = PathKind::Disk;
+    spec.raw = dir + "mcpftp_" + std::to_string(seed) + "_" + std::to_string(n) + "_" + leaf;
+    return spec;
+}
+
 // --- Individual tool handlers ------------------------------------------------
 // Each handler runs only after DispatchToolCall has validated its arguments
 // against the tool schema, so required arguments are present, correctly typed,
@@ -836,17 +882,6 @@ ToolCallOutcome DoFtpList(const JsonValue& args, McpEngineContext& ctx)
     return Ok(SuccessResult("listed " + std::to_string(r.entries.size()) + " entries", structured));
 }
 
-// A copy/move whose endpoint is an ftp: path is not wired yet (disk<->ftp
-// transfer lands in T3.3). The tool still appears in the catalogue and its
-// arguments are still schema-validated and confined (T1.3/T1.4) before this
-// runs, so a client learns a missing guard or a bad path now. TODO(T3.3):
-// implement disk<->ftp transfers against IFtpOps with progress.
-ToolCallOutcome DoNotImplemented(const std::string& tool, McpEngineContext& ctx)
-{
-    Audit(ctx, tool, "notImplemented", "");
-    return Ok(ErrorResult("notImplemented", tool + " lands in a later phase (T3.x)"));
-}
-
 // fs_delete: enforces the allowDelete guard (D-07) and, for a disk path,
 // normalization + write confinement (T1.4), then performs the removal through
 // IFileOps with cooperative cancellation (T2.2). The recursive/reparse guards
@@ -1052,8 +1087,86 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
         Audit(ctx, tool, "ok", source + " -> " + target, static_cast<long long>(sent));
         return Ok(SuccessResult("copied", ftpStructured));
     }
-    if (srcSpec.kind == PathKind::Ftp || dstSpec.kind == PathKind::Ftp)
-        return DoNotImplemented(tool, ctx); // ftp -> ftp (same or different bookmark); later increment
+    if (srcSpec.kind == PathKind::Ftp && dstSpec.kind == PathKind::Ftp)
+    {
+        // ftp -> ftp (same or different bookmark): the ABI has no server-side (FXP)
+        // transfer, so stage through a bounded host temp file -- download the source
+        // to scratch, upload the scratch copy to the target, then remove it (T3.3,
+        // mcp-spec.md C.4.3). The scratch path is internal and never confined to the
+        // disk allowlist; it is removed on every exit (success or failure).
+        if (ctx.tempDir.empty())
+            return Ok(ErrorResult("unavailable", "ftp-to-ftp transfer staging is not available"));
+        BookmarkHandle srcHandle = 0, dstHandle = 0;
+        std::string srcRemote, dstRemote, code, message;
+        if (!ResolveFtpEndpoint(ctx, source, srcHandle, srcRemote, code, message))
+        {
+            Audit(ctx, tool, "error", source);
+            return Ok(ErrorResult(code, message));
+        }
+        if (!ResolveFtpEndpoint(ctx, target, dstHandle, dstRemote, code, message))
+        {
+            Audit(ctx, tool, "error", target);
+            return Ok(ErrorResult(code, message));
+        }
+        PathSpec stage = MakeStagingSpec(ctx.tempDir, dstRemote);
+        // Manage the scratch file with std-lib filesystem, NOT fileOps: the fileOps
+        // backend confines every path to the allowlist, and this internal scratch is
+        // deliberately outside it. The engine owns the staging file's whole life.
+        const std::filesystem::path scratchPath = Utf8Path(stage.raw);
+
+        // Download the source to the fresh scratch file (always overwrite: the name
+        // is unique, so this only clears any stale same-name leftover).
+        OpFlags stageFlags = flags;
+        stageFlags.overwrite = true;
+        OpResult dr = ctx.ftpOps->Download(srcHandle, srcRemote, stage, stageFlags, progress);
+        if (!dr.ok)
+        {
+            std::error_code rmEc;
+            std::filesystem::remove(scratchPath, rmEc); // best-effort scratch cleanup
+            Audit(ctx, tool, "error", dr.errorCode);
+            return Ok(ErrorResult(dr.errorCode.empty() ? "ftpError" : dr.errorCode,
+                                  dr.message.empty() ? "download failed" : dr.message));
+        }
+        // Upload the scratch copy to the target, honouring the caller's overwrite.
+        OpResult ur = ctx.ftpOps->Upload(dstHandle, stage, dstRemote, flags, progress);
+        // Capture the staged byte count before removing the scratch file, so a copy
+        // can report bytesCopied the same way the download branch does.
+        std::error_code szEc;
+        const std::uintmax_t stagedSz = std::filesystem::file_size(scratchPath, szEc);
+        const uint64_t staged = szEc ? 0u : static_cast<uint64_t>(stagedSz);
+        std::error_code rmEc;
+        std::filesystem::remove(scratchPath, rmEc); // bounded staging: always clean up
+        if (!ur.ok)
+        {
+            Audit(ctx, tool, "error", ur.errorCode);
+            return Ok(ErrorResult(ur.errorCode.empty() ? "ftpError" : ur.errorCode,
+                                  ur.message.empty() ? "upload failed" : ur.message));
+        }
+        if (isMove)
+        {
+            // The move authorizes removing the remote source (copy + delete); a
+            // delete failure after a good upload is reported honestly, as the data
+            // already lives at the destination.
+            OpFlags delFlags = flags;
+            delFlags.allowDelete = true;
+            OpResult del = ctx.ftpOps->Delete(srcHandle, srcRemote, delFlags, progress);
+            if (!del.ok)
+            {
+                Audit(ctx, tool, "error", del.errorCode);
+                return Ok(ErrorResult(del.errorCode.empty() ? "ftpError" : del.errorCode,
+                                      "copied to the target but could not remove the remote source"));
+            }
+            JsonValue moved = JsonValue::Object();
+            moved.Set("moved", JsonValue::Bool(true));
+            Audit(ctx, tool, "ok", source + " -> " + target);
+            return Ok(SuccessResult("moved", moved));
+        }
+        JsonValue ftpStructured = JsonValue::Object();
+        ftpStructured.Set("bytesCopied", JsonValue::Int(static_cast<long long>(staged)));
+        ftpStructured.Set("verified", JsonValue::Bool(false));
+        Audit(ctx, tool, "ok", source + " -> " + target, static_cast<long long>(staged));
+        return Ok(SuccessResult("copied", ftpStructured));
+    }
     if (ctx.fileOps == nullptr)
         return Ok(ErrorResult("unavailable", "file operations backend is not available"));
 

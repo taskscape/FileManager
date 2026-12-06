@@ -281,6 +281,25 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
     // Server default for an omitted overwrite flag (C.7); the guard still requires
     // the effective flag true to replace an existing target.
     endpointContext.defaultOverwrite = params.DefaultOverwrite;
+    // Scratch directory for bounded ftp<->ftp staging (T3.3). The engine is
+    // std-lib only and never calls Win32, so the host resolves the process temp
+    // directory for it; an ftp->ftp transfer stages one file here and removes it.
+    // Encode it as UTF-8 to match the automation ABI's path encoding (so the ftp
+    // transfer legs and the engine's std::filesystem cleanup agree even for a
+    // non-ASCII temp path). If it cannot be resolved, tempDir stays empty and the
+    // engine disables ftp->ftp rather than staging in an unexpected place.
+    wchar_t tempPathW[MAX_PATH];
+    DWORD tempLenW = GetTempPathW(MAX_PATH, tempPathW);
+    if (tempLenW > 0 && tempLenW < MAX_PATH)
+    {
+        int need = WideCharToMultiByte(CP_UTF8, 0, tempPathW, static_cast<int>(tempLenW), NULL, 0, NULL, NULL);
+        if (need > 0)
+        {
+            std::string utf8(static_cast<size_t>(need), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, tempPathW, static_cast<int>(tempLenW), &utf8[0], need, NULL, NULL);
+            endpointContext.tempDir = std::move(utf8); // keeps the trailing separator
+        }
+    }
     Endpoint = std::make_unique<mcp::CMcpHttpServer>(std::string(Token), endpointContext);
 
     // Launch the accept loop on a CThreadQueue worker (no raw CreateThread; C.5.3).

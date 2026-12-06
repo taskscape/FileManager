@@ -118,6 +118,13 @@ struct McpEngineContext
     // never overwrites unless the host explicitly opts in; an explicit client flag
     // always wins, and the overwrite guard still requires the effective flag true.
     bool defaultOverwrite = false;
+    // Host-provided scratch directory for bounded ftp<->ftp staging (T3.3,
+    // mcp-spec.md C.4.3). The ABI has no server-side (FXP) transfer, so an
+    // ftp->ftp copy/move downloads the source to a temp file here and uploads it
+    // to the target. This is internal scratch, NOT part of the disk allowlist and
+    // never a client-supplied path; it is removed on every exit. Empty disables
+    // ftp->ftp (the engine reports it unavailable rather than staging anywhere).
+    std::string tempDir;
 };
 
 // Dispatcher seam (host -> engine). The listener calls Dispatch for every frame
