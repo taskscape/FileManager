@@ -14,12 +14,13 @@
 // the privacy-filtered FTPBookmarkInfo records onto the engine's BookmarkInfo.
 //
 // Bookmark enumeration (C.4.2) is live against interface v2. The non-interactive
-// operations (C.4.3) are a later interface version; until they land each
-// operation returns a clean, honest, non-attempting status -- "ftpUnavailable"
-// when the interface cannot be resolved, "notImplemented" when it can -- rather
-// than touching any FTP state or credential. When C.4.3 ships, each operation
-// body is replaced in place; the honest-status fallback stays for the
-// unavailable case.
+// operations (C.4.3) drive the v3 vtable through an OpenSession -> op ->
+// CloseSession transaction, gated on the resolved version being >= v3. When the
+// interface cannot be resolved it returns "ftpUnavailable"; when it resolves but
+// is older than v3 (enumeration-only) it returns "notImplemented" -- in both
+// cases without touching any FTP state or credential. No stored password crosses
+// this boundary: the ABI addresses a session by an opaque int and decrypts
+// internally, wiping the plaintext on close (C.4.2, D-05).
 //
 // Threading: bookmark enumeration reads the FTP plug-in's live config, which is
 // main-thread-owned, so the host marshals ListBookmarks onto the config-owning

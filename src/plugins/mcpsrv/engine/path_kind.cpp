@@ -152,6 +152,73 @@ PathSpec MakePathSpec(const std::string& raw)
     return spec;
 }
 
+bool ParseFtpUrl(const std::string& raw, FtpUrlParts& out)
+{
+    out = FtpUrlParts{};
+
+    // Scheme (case-insensitive); the authority begins just past "://".
+    size_t authStart;
+    if (StartsWithCi(raw, "ftp://"))
+        authStart = 6;
+    else if (StartsWithCi(raw, "ftps://"))
+        authStart = 7;
+    else
+        return false;
+
+    // The authority runs to the first '/' after the scheme (or the end of the
+    // string); that '/' and everything after it is the remote path. A URL with no
+    // path lists/acts on the login directory, represented as "/".
+    size_t slash = raw.find('/', authStart);
+    std::string authority = (slash == std::string::npos) ? raw.substr(authStart)
+                                                         : raw.substr(authStart, slash - authStart);
+    out.remotePath = (slash == std::string::npos) ? std::string("/") : raw.substr(slash);
+
+    // Split an optional "userinfo@" off the front. Userinfo is "user" or
+    // "user:password"; the password is intentionally dropped (a headless open uses
+    // only the bookmark's stored credential, D-05). rfind so a '@' inside a
+    // password cannot be mistaken for the delimiter.
+    std::string hostport = authority;
+    size_t at = authority.rfind('@');
+    if (at != std::string::npos)
+    {
+        std::string userinfo = authority.substr(0, at);
+        hostport = authority.substr(at + 1);
+        size_t colon = userinfo.find(':');
+        out.user = (colon == std::string::npos) ? userinfo : userinfo.substr(0, colon);
+    }
+
+    // host[:port]: a single ':' separates an FTP host from its port, so everything
+    // before the last ':' is the host. A missing, empty, non-numeric, or
+    // out-of-range port leaves out.port == 0 so the caller applies the default (21).
+    size_t pc = hostport.rfind(':');
+    if (pc != std::string::npos)
+    {
+        out.host = hostport.substr(0, pc);
+        std::string portStr = hostport.substr(pc + 1);
+        bool allDigits = !portStr.empty();
+        for (size_t i = 0; i < portStr.size(); ++i)
+            if (!IsAsciiDigit(portStr[i]))
+            {
+                allDigits = false;
+                break;
+            }
+        if (allDigits)
+        {
+            long p = 0;
+            for (size_t i = 0; i < portStr.size() && p <= 65535; ++i)
+                p = p * 10 + (portStr[i] - '0');
+            if (p >= 1 && p <= 65535)
+                out.port = static_cast<int>(p);
+        }
+    }
+    else
+    {
+        out.host = hostport;
+    }
+
+    return !out.host.empty();
+}
+
 std::string RedactSecretsForAudit(const std::string& detail)
 {
     // Centralize the D-05 guarantee: whatever a caller passes as an audit detail,

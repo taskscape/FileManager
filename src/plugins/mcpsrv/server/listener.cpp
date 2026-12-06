@@ -482,6 +482,21 @@ void CMcpServer::RunAcceptLoop(HANDLE stopEvent)
 
             InterlockedIncrement(&AcceptedCount);
 
+            // The listening socket is non-blocking (WSAEventSelect above put it in
+            // FD_ACCEPT mode for the stop-aware accept wait), and accept() returns a
+            // socket that INHERITS that non-blocking attribute. HandleConnection does
+            // ordinary blocking recv/send bounded by the SO_RCVTIMEO set below -- but
+            // SO_RCVTIMEO has no effect on a non-blocking socket, where recv instead
+            // fails immediately with WSAEWOULDBLOCK whenever no data is buffered yet.
+            // That races a perfectly well-formed request whose bytes have not quite
+            // landed into a spurious -1 read, which the channel reports as a broken
+            // request and the endpoint answers with a bogus 400. Restore blocking mode
+            // on the accepted socket (clearing any inherited event-select association
+            // first, which FIONBIO requires) so the receive timeout governs instead.
+            WSAEventSelect(client, NULL, 0);
+            u_long blockingMode = 0;
+            ioctlsocket(client, FIONBIO, &blockingMode);
+
             // Serve exactly one MCP-over-HTTP request on this loopback connection
             // through the shared endpoint, then close it (the endpoint sends
             // Connection: close). A receive timeout bounds a client that connects

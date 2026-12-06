@@ -497,6 +497,78 @@ bool ResolveDiskPath(McpEngineContext& ctx, const char* tool, const std::string&
     return true;
 }
 
+// Case-insensitive ASCII compare for host/user matching. Reads each byte as its
+// unsigned value so the plug-in build (/J) and the console test agree, matching
+// the engine invariant used throughout path_kind (T0.2). FTP hosts and the
+// "anonymous" user are ASCII, so a byte-wise fold is sufficient.
+bool EqualsAsciiCi(const std::string& a, const std::string& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        unsigned char ca = static_cast<unsigned char>(a[i]);
+        unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (ca >= 'A' && ca <= 'Z')
+            ca = static_cast<unsigned char>(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z')
+            cb = static_cast<unsigned char>(cb - 'A' + 'a');
+        if (ca != cb)
+            return false;
+    }
+    return true;
+}
+
+// Resolves an ftp:/ftps: endpoint string to the saved bookmark it names and the
+// remote path within it, so a tool taking an ftp: path reuses the same
+// handle-addressed IFtpOps as the ftp_* tools (mcp-spec.md C.3.4). Matches a
+// bookmark by host (case-insensitive) and port (a URL with no port uses the
+// default FTP port 21) and, when the URL carries one, user. On a match fills
+// `handle` + `remotePath` and returns true. On failure returns false and sets a
+// tool-level code + message: "ftpUnavailable" (no FTP plug-in), "invalidPath"
+// (unparseable URL), or "interactiveRequired" when no saved bookmark covers the
+// host — headless cannot supply credentials for an unknown host (C.3.5). No URL
+// password is ever consulted (ParseFtpUrl drops it); the bookmark's stored
+// credential stays inside the FTP plug-in (D-05).
+bool ResolveFtpEndpoint(McpEngineContext& ctx, const std::string& raw, BookmarkHandle& handle,
+                        std::string& remotePath, std::string& code, std::string& message)
+{
+    if (ctx.ftpOps == nullptr)
+    {
+        code = "ftpUnavailable";
+        message = "the FTP plug-in is not available";
+        return false;
+    }
+    FtpUrlParts parts;
+    if (!ParseFtpUrl(raw, parts))
+    {
+        code = "invalidPath";
+        message = "the ftp path could not be parsed";
+        return false;
+    }
+    BookmarkList bl = ctx.ftpOps->ListBookmarks();
+    if (!bl.ok)
+    {
+        code = bl.errorCode.empty() ? "ftpUnavailable" : bl.errorCode;
+        message = "bookmark enumeration failed";
+        return false;
+    }
+    const int effPort = parts.port != 0 ? parts.port : 21;
+    for (const BookmarkInfo& b : bl.items)
+    {
+        if (!EqualsAsciiCi(b.host, parts.host) || b.port != effPort)
+            continue;
+        if (!parts.user.empty() && !EqualsAsciiCi(b.user, parts.user))
+            continue;
+        handle = b.handle;
+        remotePath = parts.remotePath;
+        return true;
+    }
+    code = "interactiveRequired";
+    message = "no saved FTP bookmark matches the ftp path; open it interactively first";
+    return false;
+}
+
 // --- Individual tool handlers ------------------------------------------------
 // Each handler runs only after DispatchToolCall has validated its arguments
 // against the tool schema, so required arguments are present, correctly typed,
@@ -514,13 +586,29 @@ ToolCallOutcome DoFsList(const JsonValue& args, McpEngineContext& ctx)
     }
     if (spec.kind == PathKind::Ftp)
     {
-        // Refuse rather than hand an ftp: path to the disk/UNC backend, which
-        // would list an unrelated local path (a confused deputy). A client
-        // reaches an FTP host through ftp_open + ftp_list. TODO(T1.4/T3.x): route
-        // ftp: paths to IFtpOps once remote-path routing lands.
-        Audit(ctx, "fs_list", "notImplemented", "ftp");
-        return Ok(ErrorResult("notImplemented",
-                              "fs_list does not yet route ftp: paths; use ftp_open then ftp_list"));
+        // Route an ftp: path to the FTP backend by resolving it to the saved
+        // bookmark it names (T3.2, C.3.4). fs_list on an ftp: path is thus the
+        // general form of ftp_list, which addresses the same List op by handle.
+        BookmarkHandle handle = 0;
+        std::string remotePath, code, message;
+        if (!ResolveFtpEndpoint(ctx, path, handle, remotePath, code, message))
+        {
+            Audit(ctx, "fs_list", "error", path); // RedactSecretsForAudit strips any URL userinfo
+            return Ok(ErrorResult(code, message));
+        }
+        ListResult r = ctx.ftpOps->List(handle, remotePath);
+        if (!r.ok)
+        {
+            Audit(ctx, "fs_list", "error", r.errorCode);
+            return Ok(ErrorResult(r.errorCode.empty() ? "ftpError" : r.errorCode, "listing failed"));
+        }
+        JsonValue ftpEntries = JsonValue::Array();
+        for (const FileEntry& e : r.entries)
+            ftpEntries.Push(FileEntryToJson(e));
+        JsonValue ftpStructured = JsonValue::Object();
+        ftpStructured.Set("entries", ftpEntries);
+        Audit(ctx, "fs_list", "ok", path);
+        return Ok(SuccessResult("listed " + std::to_string(r.entries.size()) + " entries", ftpStructured));
     }
     // Normalize and confine the disk path before reading (T1.4, C.6.3).
     ToolCallOutcome denied;
@@ -699,7 +787,30 @@ ToolCallOutcome DoFsDelete(const JsonValue& args, McpEngineContext& ctx, IMcpPro
     const std::string& path = ArgString(args, "path");
     PathSpec spec = MakePathSpec(path);
     if (spec.kind == PathKind::Ftp)
-        return DoNotImplemented("fs_delete", ctx); // ftp delete lands in T3.2
+    {
+        // Remote delete (T3.2): the allowDelete guard above is kind-independent, so
+        // it has already gated this. Resolve the ftp: path to its bookmark and hand
+        // the remote path to the FTP backend; recursive directory removal still
+        // requires the recursive flag, enforced in the driver/engine.
+        BookmarkHandle handle = 0;
+        std::string remotePath, code, message;
+        if (!ResolveFtpEndpoint(ctx, path, handle, remotePath, code, message))
+        {
+            Audit(ctx, "fs_delete", "error", path);
+            return Ok(ErrorResult(code, message));
+        }
+        OpResult r = ctx.ftpOps->Delete(handle, remotePath, flags, progress);
+        if (!r.ok)
+        {
+            Audit(ctx, "fs_delete", "error", r.errorCode);
+            return Ok(ErrorResult(r.errorCode.empty() ? "ftpError" : r.errorCode,
+                                  r.message.empty() ? "delete failed" : r.message));
+        }
+        JsonValue ftpStructured = JsonValue::Object();
+        ftpStructured.Set("deleted", JsonValue::Bool(r.flag));
+        Audit(ctx, "fs_delete", "ok", path);
+        return Ok(SuccessResult("deleted", ftpStructured));
+    }
     if (spec.kind != PathKind::Disk)
     {
         Audit(ctx, "fs_delete", "rejected", "invalidPath");

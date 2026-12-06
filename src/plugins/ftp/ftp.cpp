@@ -489,6 +489,63 @@ BOOL SaveHistory(CSalamanderRegistryAbstract* registry, HKEY hKey, const char* n
     return TRUE;
 }
 
+// Test-only loopback FTP bookmark injection (mcp-spec.md C.10, the LiveFtp lane).
+// The headless FTP automation tests need a SAVED bookmark in Config.FTPServerList
+// for ftp_list_bookmarks / OpenSession to resolve, pointing at the throwaway
+// loopback FTP server the harness starts on a dynamic port. Replicating the
+// bookmark registry format from the .NET test would be fragile, so -- exactly
+// like the existing FILEMANAGER_UI_FTP_FAULT download-fault hook
+// (ftp_download_test_faults.h) and the infostacker loopback-URL hook -- an
+// isolated test profile injects it here via an environment variable. It is inert
+// in production: it does nothing unless FILEMANAGER_UI_ISOLATED == "1", and it
+// only ever adds an ANONYMOUS loopback (127.0.0.1) bookmark, so no credential is
+// ever involved. Idempotent, so a repeated LoadConfiguration cannot duplicate it.
+static void SeedTestFtpBookmarkIfRequested()
+{
+    static BOOL alreadySeeded = FALSE;
+    if (alreadySeeded)
+        return;
+
+    char isolated[8];
+    if (GetEnvironmentVariableA("FILEMANAGER_UI_ISOLATED", isolated, _countof(isolated)) == 0 ||
+        strcmp(isolated, "1") != 0)
+        return;
+
+    char spec[64];
+    DWORD specLen = GetEnvironmentVariableA("FILEMANAGER_UI_FTP_BOOKMARK", spec, _countof(spec));
+    if (specLen == 0 || specLen >= _countof(spec))
+        return;
+
+    // "host:port": only a loopback host is accepted, and the port must be a plain
+    // positive 16-bit value; anything else leaves the bookmark list untouched.
+    char* colon = strchr(spec, ':');
+    if (colon == NULL)
+        return;
+    *colon = 0;
+    const char* host = spec;
+    int port = atoi(colon + 1);
+    if ((strcmp(host, "127.0.0.1") != 0 && _stricmp(host, "localhost") != 0) ||
+        port <= 0 || port > 65535)
+        return;
+
+    // Anonymous, plain FTP, forced PASV, no listings cache, no connection limit:
+    // a deterministic bookmark the headless driver can open without any secret.
+    Config.FTPServerList.AddServer("MCP Loopback FTP", "127.0.0.1", NULL /*initialPath*/,
+                                   TRUE /*anonymousConnection*/, NULL /*userName*/,
+                                   NULL /*encryptedPassword*/, 0 /*encryptedPasswordSize*/,
+                                   FALSE /*savePassword*/, -2 /*proxyServerUID default*/,
+                                   NULL /*targetPanelPath*/, NULL /*serverType*/, 0 /*transferMode*/,
+                                   port, 1 /*usePassiveMode = PASV*/, 2 /*keepConnectionAlive default*/,
+                                   0 /*useMaxConcurrentConnections = no limit*/,
+                                   1 /*maxConcurrentConnections*/, 2 /*useServerSpeedLimit default*/,
+                                   2 /*serverSpeedLimit*/, 0 /*useListingsCache = off*/,
+                                   NULL /*initFTPCommands*/, NULL /*listCommand*/,
+                                   -1, -1, -1 /*keepAlive send/stop/cmd defaults*/,
+                                   0 /*encryptControlConnection = plain*/,
+                                   0 /*encryptDataConnection = plain*/, -1 /*compressData default*/);
+    alreadySeeded = TRUE;
+}
+
 void CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistryAbstract* registry)
 {
     CALL_STACK_MESSAGE1("CPluginInterface::LoadConfiguration(, ,)");
@@ -761,6 +818,11 @@ void CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRe
         registry->GetValue(regKey, CONFIG_SIMPLELSTCOLWIDTH, REG_DWORD,
                            &CSimpleListPluginDataInterface::ListingColumnWidth, sizeof(DWORD));
     }
+
+    // After the stored configuration (if any) is loaded, an isolated test profile
+    // may append a throwaway loopback FTP bookmark for the headless automation
+    // tests; a no-op in production (see SeedTestFtpBookmarkIfRequested).
+    SeedTestFtpBookmarkIfRequested();
 }
 
 void CPluginInterface::SaveConfiguration(HWND parent, HKEY regKey, CSalamanderRegistryAbstract* registry)

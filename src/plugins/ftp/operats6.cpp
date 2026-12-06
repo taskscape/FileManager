@@ -1652,6 +1652,36 @@ void CFTPWorker::HandleEventInConnectingState(CFTPWorkerEvent event, BOOL& sendQ
     } while (run);
 }
 
+// Convert a listing entry's date+time (stored by the parser in LOCAL time, with
+// Day==0 / Hour>=24 meaning "unknown") into seconds since the Unix epoch in UTC,
+// for the headless list callback (v3 FTP automation). Returns 0 when the date is
+// unknown or the conversion fails, matching IFTPListSink's "no usable timestamp"
+// contract.
+static __int64 FTPAutoListEntryUnixTime(const CFTPDate& date, const CFTPTime& time)
+{
+    if (date.Day == 0 || date.Month == 0 || time.Hour >= 24) // unknown date, or time flagged unknown
+        return 0;
+    SYSTEMTIME st;
+    memset(&st, 0, sizeof(st));
+    st.wYear = date.Year;
+    st.wMonth = date.Month;
+    st.wDay = date.Day;
+    st.wHour = (WORD)time.Hour;
+    st.wMinute = (WORD)time.Minute;
+    st.wSecond = (WORD)time.Second;
+    st.wMilliseconds = (WORD)time.Millisecond;
+    FILETIME localFt, utcFt;
+    if (!SystemTimeToFileTime(&st, &localFt) || !LocalFileTimeToFileTime(&localFt, &utcFt))
+        return 0; // an out-of-range date yields "unknown" rather than a wrong timestamp
+    ULARGE_INTEGER u;
+    u.LowPart = utcFt.dwLowDateTime;
+    u.HighPart = utcFt.dwHighDateTime;
+    const unsigned __int64 EPOCH_DIFF_100NS = 116444736000000000ULL; // 100ns ticks between 1601-01-01 and 1970-01-01
+    if (u.QuadPart < EPOCH_DIFF_100NS)
+        return 0; // pre-1970 timestamps are reported as unknown (MCP expects a non-negative Unix time)
+    return (__int64)((u.QuadPart - EPOCH_DIFF_100NS) / 10000000ULL);
+}
+
 BOOL CFTPWorker::ParseListingToFTPQueue(TIndirectArray<CFTPQueueItem>* ftpQueueItems,
                                         const char* allocatedListing, int allocatedListingLen,
                                         CServerType* serverType, BOOL* lowMem, BOOL isVMS, BOOL isAS400,
@@ -1748,6 +1778,34 @@ BOOL CFTPWorker::ParseListingToFTPQueue(TIndirectArray<CFTPQueueItem>* ftpQueueI
                         CFTPQueueItemState state = sqisWaiting;
                         DWORD problemID = ITEMPR_OK;
                         BOOL skip = FALSE;
+                        // Headless list (v3 FTP automation): when this operation
+                        // carries a list callback, report the parsed child and
+                        // enqueue nothing. This reuses the copy-explore listing
+                        // path but stops before any item is created, so no
+                        // transfer, no recursion into subdirectories, and the
+                        // explore item completes with an empty child list. Gated
+                        // on the callback, so normal operations are unaffected.
+                        void* listCtx = NULL;
+                        FTPAutoListEntryProc listProc = Oper->GetListEntryProc(&listCtx);
+                        if (listProc != NULL)
+                        {
+                            __int64 entrySize64 = -1; // -1 == unknown (directories and size-less listings)
+                            if (!isDir)
+                            {
+                                CQuadWord sz(-1, -1);
+                                BOOL szInBytes = TRUE;
+                                if (dataIface->GetSize(file, sz, szInBytes) && szInBytes)
+                                    entrySize64 = (__int64)sz.Value; // byte count; block sizes are left unknown
+                            }
+                            BOOL dtValid = FALSE;
+                            CFTPDate date;
+                            CFTPTime time;
+                            dataIface->GetLastWriteDateAndTime(file, &dtValid, &date, &time);
+                            __int64 mtimeUnix = dtValid ? FTPAutoListEntryUnixTime(date, time) : 0;
+                            listProc(listCtx, file.Name, isDir, entrySize64, mtimeUnix);
+                            skip = TRUE; // item stays NULL and the "else low-memory" path below is not taken
+                        }
+                        else
                         switch (CurItem->Type)
                         {
                         case fqitDeleteExploreDir: // explore directories for delete (note: links to directories are deleted as a whole, the operation's purpose is fulfilled and nothing "extra" is removed) (object of class CFTPQueueItemDelExplore)

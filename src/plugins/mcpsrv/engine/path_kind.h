@@ -47,6 +47,25 @@ PathKind ClassifyPathKind(const std::string& raw);
 // confinement-checked \\?\ form.
 PathSpec MakePathSpec(const std::string& raw);
 
+// The decomposed parts of an ftp:/ftps: endpoint string (mcp-spec.md C.3.4). The
+// engine extracts these so a tool that takes an ftp: path (fs_list, fs_copy, ...)
+// can map it onto the handle-addressed IFtpOps the ftp_* tools use. Any password
+// in the URL userinfo is deliberately DROPPED (never parsed out), so the stored
+// bookmark credential is the only secret a headless open ever uses (D-05).
+struct FtpUrlParts
+{
+    std::string user;       // URL user (before ':' / '@'); empty when absent -> match any saved user
+    std::string host;       // host or IPv4 literal (compare case-insensitively)
+    int port = 0;           // explicit port, or 0 when the URL omitted it (caller applies the default)
+    std::string remotePath; // the path within the host, always starting with '/'; "/" when none given
+};
+
+// Parses "ftp://[user[:password]@]host[:port][/remote...]" (scheme
+// case-insensitive, "ftps" too). Returns false for a non-ftp string or one with
+// no host. Purely lexical, standard-library only (engine invariant T0.2); an IPv6
+// literal authority is not supported (no saved bookmark uses one).
+bool ParseFtpUrl(const std::string& raw, FtpUrlParts& out);
+
 // Normalizes a disk path (local or UNC) to the engine's canonical confinement
 // form: '/' folded to '\', '.'/'..' resolved lexically, and a \\?\ (or \\?\UNC\)
 // long-path prefix applied, with the drive letter upper-cased. Returns false and

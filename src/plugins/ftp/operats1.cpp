@@ -549,6 +549,129 @@ void CFTPOperationsList::StopWorkers(HWND parent, int operUID, int workerInd)
         PostMessage(parent, WM_CLOSE, 0, 0);
 }
 
+void CFTPOperationsList::StopWorkersHeadlessAndDelete(int operUID, BOOL forceImmediately)
+{
+    CALL_STACK_MESSAGE3("CFTPOperationsList::StopWorkersHeadlessAndDelete(%d, %d)", operUID,
+                        forceImmediately);
+
+    // The non-window core of StopWorkers(), for the headless automation path. It
+    // works on a single operation (operUID) only; there is no wait window, no ESC
+    // and no parent to enable/disable, so completion is detected by polling
+    // CanCloseWorkers() rather than by WaitForFinishOrESC().
+    CFTPWorker* victims[WORKERS_VICTIMS_COUNT];
+
+    // Phase 1: tell the workers to finish and cut their data connections so a
+    // blocked transfer unblocks. Loop until the operation has no more workers to
+    // notify.
+    while (1)
+    {
+        BOOL done = TRUE;
+        int count = 0;
+        HANDLES(EnterCriticalSection(&OpListCritSect));
+        if (operUID >= 0 && operUID < Operations.Count)
+        {
+            CFTPOperation* oper = Operations[operUID];
+            if (oper != NULL)
+                done &= !oper->InformWorkersAboutStop(-1, victims, WORKERS_VICTIMS_COUNT, &count);
+        }
+        HANDLES(LeaveCriticalSection(&OpListCritSect));
+        for (int i = 0; i < count; i++)
+            victims[i]->CloseDataConnectionOrPostShouldStop();
+        if (done)
+            break;
+    }
+
+    // make the operation's "elapsed time" stop (the interactive path does this too)
+    HANDLES(EnterCriticalSection(&OpListCritSect));
+    if (operUID >= 0 && operUID < Operations.Count)
+    {
+        CFTPOperation* oper = Operations[operUID];
+        if (oper != NULL)
+            oper->OperationStatusMaybeChanged();
+    }
+    HANDLES(LeaveCriticalSection(&OpListCritSect));
+
+    // Phase 2: wait (by polling) until all workers can be closed. A graceful stop
+    // usually drains at once; a wedged socket is escalated to a forced close so
+    // teardown is always bounded, immediately when the caller asked for it and
+    // otherwise after a few seconds.
+    BOOL force = forceImmediately;
+    CMonotonicTimePoint start = CMonotonicClock::Now();
+    while (1)
+    {
+        if (force)
+        {
+            while (1)
+            {
+                BOOL fdone = TRUE;
+                int count = 0;
+                HANDLES(EnterCriticalSection(&OpListCritSect));
+                if (operUID >= 0 && operUID < Operations.Count)
+                {
+                    CFTPOperation* oper = Operations[operUID];
+                    if (oper != NULL)
+                        fdone &= !oper->ForceCloseWorkers(-1, victims, WORKERS_VICTIMS_COUNT, &count);
+                }
+                HANDLES(LeaveCriticalSection(&OpListCritSect));
+                for (int i = 0; i < count; i++)
+                    victims[i]->ForceClose();
+                if (fdone)
+                    break;
+            }
+        }
+
+        BOOL finished = TRUE;
+        HANDLES(EnterCriticalSection(&OpListCritSect));
+        if (operUID >= 0 && operUID < Operations.Count)
+        {
+            CFTPOperation* oper = Operations[operUID];
+            if (oper != NULL)
+                finished &= oper->CanCloseWorkers(-1);
+        }
+        HANDLES(LeaveCriticalSection(&OpListCritSect));
+        if (finished)
+            break;
+        if (!force && CMonotonicClock::Elapsed(start, CMonotonicClock::Now()) > (CMonotonicDuration)5000)
+            force = TRUE; // bound the wait: escalate a stuck graceful stop to force
+        Sleep(100);
+    }
+
+    // Phase 3: delete the workers (returns their items to the queue) and remove
+    // the sockets from the sockets thread.
+    CUploadWaitingWorker* uploadFirstWaitingWorker = NULL;
+    while (1)
+    {
+        BOOL done = TRUE;
+        int count = 0;
+        HANDLES(EnterCriticalSection(&OpListCritSect));
+        if (operUID >= 0 && operUID < Operations.Count)
+        {
+            CFTPOperation* oper = Operations[operUID];
+            if (oper != NULL)
+                done &= !oper->DeleteWorkers(-1, victims, WORKERS_VICTIMS_COUNT, &count,
+                                             &uploadFirstWaitingWorker);
+        }
+        HANDLES(LeaveCriticalSection(&OpListCritSect));
+        while (uploadFirstWaitingWorker != NULL)
+        {
+            SocketsThread->PostSocketMessage(uploadFirstWaitingWorker->WorkerMsg,
+                                             uploadFirstWaitingWorker->WorkerUID,
+                                             WORKER_TGTPATHLISTINGFINISHED, NULL);
+            CUploadWaitingWorker* del = uploadFirstWaitingWorker;
+            uploadFirstWaitingWorker = uploadFirstWaitingWorker->NextWorker;
+            delete del;
+        }
+        for (int i = 0; i < count; i++)
+            DeleteSocket(victims[i]);
+        if (done)
+            break;
+    }
+
+    // Finally remove the operation itself (do not post change-on-path
+    // notifications: headless transfers do not refresh panels).
+    DeleteOperation(operUID, TRUE);
+}
+
 void CFTPOperationsList::PauseWorkers(HWND parent, int operUID, int workerInd, BOOL pause)
 {
     CALL_STACK_MESSAGE4("CFTPOperationsList::PauseWorkers(, %d, %d, %d)", operUID, workerInd, pause);
@@ -3843,6 +3966,8 @@ CFTPOperation::CFTPOperation()
     // GetInitialWorkerCount() has consulted admission.
     MaxConcurrentConnections = FTPADMISSION_UNLIMITED;
     MLSDDisabledForOperation = FALSE;
+    ListEntryProc = NULL; // not a headless list operation unless SetListEntryProc() is called (v3 FTP automation)
+    ListEntryProcCtx = NULL;
     WorkerTarget = 1;
     WorkerTargetCeiling = 1;
     LastWorkerTargetChangeTime = CMonotonicClock::Now();

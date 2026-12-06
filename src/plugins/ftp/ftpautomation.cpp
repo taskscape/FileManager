@@ -17,6 +17,7 @@
 
 #include "precomp.h"       // pulls ftp.h -> CFTPServer, CConfiguration Config
 #include "ftpautomation.h"
+#include "ftpautomation_ops.h" // v3 headless operation driver (mcp-spec.md C.4.3)
 #include "ftpbookmark_map.h" // pure, SDK-free field mapping (privacy invariant, C.4.2)
 
 // Concrete interface instance. It owns no FTP state and touches none of the
@@ -64,6 +65,46 @@ public:
             return false;
         FillFromServer(handle, Config.FTPServerList[index], *out);
         return true;
+    }
+
+    // --- v3 (mcp-spec.md C.4.3) headless operations ---
+    //
+    // The vtable slots are frozen so the ABI is stable; each simply forwards to
+    // the engine-driving implementation in ftpautomation_ops.cpp, keeping that
+    // (which pulls in the whole operation engine) out of this small ABI-export
+    // TU. Slots whose engine wiring has not landed yet forward to a function that
+    // returns ftpAutoNotImplemented. FTP_AUTOMATION_VERSION_CURRENT is bumped to 3
+    // only in the commit that makes every slot functional.
+    int WINAPI OpenSession(int handle, IFTPAutoProgress* progress, int* sessionOut) override
+    {
+        return ftpauto::OpenSession(handle, progress, sessionOut);
+    }
+    int WINAPI List(int session, const char* remotePathUtf8, IFTPListSink* sink) override
+    {
+        return ftpauto::List(session, remotePathUtf8, sink);
+    }
+    int WINAPI Download(int session, const char* remotePathUtf8, const char* localPathUtf8,
+                        int flags, IFTPAutoProgress* progress) override
+    {
+        return ftpauto::Download(session, remotePathUtf8, localPathUtf8, flags, progress);
+    }
+    int WINAPI Upload(int session, const char* localPathUtf8, const char* remotePathUtf8,
+                      int flags, IFTPAutoProgress* progress) override
+    {
+        return ftpauto::Upload(session, localPathUtf8, remotePathUtf8, flags, progress);
+    }
+    int WINAPI Delete(int session, const char* remotePathUtf8, int flags,
+                      IFTPAutoProgress* progress) override
+    {
+        return ftpauto::Delete(session, remotePathUtf8, flags, progress);
+    }
+    int WINAPI MakeDir(int session, const char* remotePathUtf8) override
+    {
+        return ftpauto::MakeDir(session, remotePathUtf8);
+    }
+    int WINAPI CloseSession(int session) override
+    {
+        return ftpauto::CloseSession(session);
     }
 
 private:
