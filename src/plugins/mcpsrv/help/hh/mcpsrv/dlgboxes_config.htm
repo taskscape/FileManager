@@ -1,0 +1,71 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<title>MCP Server Configuration dialog box</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<link rel="stylesheet" type="text/css" href="../salamander_help.css" />
+<link rel="stylesheet" type="text/css" href="../salamander_help_shared.css" />
+</head>
+
+<body>
+<div id="help_page">
+<div class="header">File Manager: Plugins: MCP Server: Dialog Boxes</div>
+<div class="page">
+<h1>MCP Server Configuration</h1>
+
+<p>Use this dialog box to configure the MCP server. See
+<a href="ms-its:salamand.chm::/hh/salamand/plugins_config.htm">Configuring Plugins</a>
+for general information about configuration.</p>
+
+<h4>Server</h4>
+<dl>
+<dt><i>Automatic port (recommended)</i></dt>
+<dd>Listen on an ephemeral port chosen by the system each time the server starts. The
+actual endpoint is shown in the <a href="../mcpsrv/dlgboxes_status.htm">Server
+Status</a> window.</dd>
+
+<dt><i>Fixed port</i></dt>
+<dd>Listen on a specific port between 1 and 65535. Use this when a client must be
+configured with a stable endpoint.</dd>
+
+<dt><i>Start the server when File Manager loads</i></dt>
+<dd>Start the server automatically at startup. A new session token is still minted on
+each start.</dd>
+</dl>
+
+<h4>Allowed disk roots</h4>
+<dl>
+<dt><i>(list)</i>, <i>Add</i>, <i>Remove</i></dt>
+<dd>Disk operations are confined to these folders. With none listed, every disk
+operation is denied (fail-closed). Use <i>Add</i> to choose a folder and <i>Remove</i>
+to drop the selected one.</dd>
+
+<dt><i>Allow reads outside these roots (writes stay confined)</i></dt>
+<dd>When enabled, read-only operations may see paths outside the allowed roots, while
+operations that modify the disk remain confined to the roots.</dd>
+</dl>
+
+<h4>Operations</h4>
+<dl>
+<dt><i>Default to overwrite when a tool call omits the overwrite flag</i></dt>
+<dd>Controls the default used when a copy or move does not specify whether to overwrite.
+Delete, overwrite and recursion are always explicitly guarded regardless of this
+setting; see the <a href="../mcpsrv/using_security.htm">Security Model</a>.</dd>
+</dl>
+
+<h4>Audit log</h4>
+<dl>
+<dt><i>Log file</i></dt>
+<dd>Path of the append-only audit log. Leave empty to disable auditing. The log records
+each tool call but never a password or a full token.</dd>
+
+<dt><i>Max log size (KB, 0 = no rotation)</i></dt>
+<dd>When the log reaches this size it is rotated. Enter 0 to let it grow without
+rotation.</dd>
+</dl>
+
+</div>
+<div class="footer">&#169; 2026 Taskscape Ltd</div>
+</div>
+</body>
+</html>

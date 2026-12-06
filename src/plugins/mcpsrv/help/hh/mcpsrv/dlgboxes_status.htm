@@ -1,0 +1,54 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<title>Server Status window</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<link rel="stylesheet" type="text/css" href="../salamander_help.css" />
+<link rel="stylesheet" type="text/css" href="../salamander_help_shared.css" />
+</head>
+
+<body>
+<div id="help_page">
+<div class="header">File Manager: Plugins: MCP Server: Dialog Boxes</div>
+<div class="page">
+<h1>Server Status</h1>
+
+<p>This window shows whether the MCP server is running and lets you start it, stop it,
+and copy its connection details. It refreshes while it is open.</p>
+
+<h4>Server</h4>
+<dl>
+<dt><i>Status</i></dt>
+<dd>Shows <i>Running</i> or <i>Stopped</i>.</dd>
+
+<dt><i>Endpoint</i>, <i>Copy</i></dt>
+<dd>The loopback URL a client connects to. Use <i>Copy</i> to place it on the
+clipboard.</dd>
+
+<dt><i>Token</i>, <i>Copy</i>, <i>Reveal token</i></dt>
+<dd>The current session token. It is masked by default; tick <i>Reveal token</i> to show
+it, or use <i>Copy</i> to place it on the clipboard without revealing it on screen. The
+token changes on every start.</dd>
+
+<dt><i>Accepted connections</i></dt>
+<dd>How many client connections the server has accepted since it started.</dd>
+
+<dt><i>Start</i>, <i>Stop</i></dt>
+<dd>Start or stop the server without returning to the menu. See
+<a href="../mcpsrv/commands_start.htm">Start Server</a> and
+<a href="../mcpsrv/commands_stop.htm">Stop Server</a>.</dd>
+</dl>
+
+<h4>Audit log</h4>
+<dl>
+<dt><i>(log tail)</i></dt>
+<dd>Shows the most recent audit-log activity, so you can watch what clients are doing.
+The log never contains a password or a full token. Configure the log file in
+<a href="../mcpsrv/dlgboxes_config.htm">Configuration</a>.</dd>
+</dl>
+
+</div>
+<div class="footer">&#169; 2026 Taskscape Ltd</div>
+</div>
+</body>
+</html>

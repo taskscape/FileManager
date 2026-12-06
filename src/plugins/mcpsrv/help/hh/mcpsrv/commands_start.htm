@@ -1,0 +1,36 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<title>Start Server command</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<link rel="stylesheet" type="text/css" href="../salamander_help.css" />
+<link rel="stylesheet" type="text/css" href="../salamander_help_shared.css" />
+</head>
+
+<body>
+<div id="help_page">
+<div class="header">File Manager: Plugins: MCP Server: Commands</div>
+<div class="page">
+<h1>Start Server</h1>
+
+<p>Starts the MCP server. A fresh, cryptographically random session token is minted and
+the server begins listening on the loopback address (127.0.0.1), on an automatic
+(ephemeral) port or the fixed port set in
+<a href="../mcpsrv/dlgboxes_config.htm">Configuration</a>.</p>
+
+<p>When the server starts, the endpoint and session token are shown so you can point an
+MCP client at them. The <a href="../mcpsrv/dlgboxes_status.htm">Server Status</a> window
+shows the same details at any time and lets you copy them. If the server is already
+running, choosing Start simply focuses the Status window.</p>
+
+<p>The token is required by every client request and changes on every start, so clients
+must be given the current token. See the
+<a href="../mcpsrv/using_security.htm">Security Model</a> for how connections are
+contained. To stop listening, use <a href="../mcpsrv/commands_stop.htm">Stop
+Server</a>.</p>
+
+</div>
+<div class="footer">&#169; 2026 Taskscape Ltd</div>
+</div>
+</body>
+</html>

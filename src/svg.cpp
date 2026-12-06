@@ -226,7 +226,10 @@ const char* GetPluginSVGName(const char* dllName)
         {"renamer.spl", "PluginRename"}, {"reorganize.spl", "PluginReorganize"}, {"splitcbn.spl", "PluginSplit"},
         {"unchm.spl", "PluginHelp"}, {"unfat.spl", "PluginDiskRecovery"},
         {"uniso.spl", "DriveOptical"}, {"unmime.spl", "Email"},
-        {"unole.spl", "PluginCompound"}};
+        {"unole.spl", "PluginCompound"},
+        // MCP Server: a connector-plug glyph (Fluent plug_connected) for the local
+        // MCP endpoint that links an AI client to File Manager (mcp-spec.md T6.3).
+        {"mcpsrv.spl", "PluginMcpsrv"}};
     for (int i = 0; i < _countof(icons); i++)
         if (StrICmp(module, icons[i].Module) == 0)
             return icons[i].SVG;

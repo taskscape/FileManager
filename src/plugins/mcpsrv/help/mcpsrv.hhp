@@ -1,0 +1,71 @@
+[OPTIONS]
+Auto Index=Yes
+Compatibility=1.1 or later
+Compiled file=mcpsrv.chm
+Contents file=mcpsrv.hhc
+Default Window=$global_ssdefault
+Default topic=hh\mcpsrv\introduction_intro.htm
+Display compile progress=No
+Full text search stop list file=..\..\shared\help\en\stop.stp
+Full-text search=Yes
+Index file=mcpsrv.hhk
+Language=0x409 English (United States)
+Title=MCP Server Help
+
+[WINDOWS]
+$global_ssdefault=,"salamand.chm::\salamand.hhc","mcpsrv.hhk","hh\mcpsrv\introduction_intro.htm","hh\mcpsrv\introduction_intro.htm",,,,"Web Help",0x3520,,0x180e,,,,,,,,0
+
+[FILES]
+hh\salamander_help.css
+hh\salamander_help_shared.css
+
+[ALIAS]
+IDH_START=hh\mcpsrv\commands_start.htm
+IDH_STOP=hh\mcpsrv\commands_stop.htm
+IDH_COPYTOKEN=hh\mcpsrv\commands_copytoken.htm
+IDH_STATUS=hh\mcpsrv\dlgboxes_status.htm
+IDH_CONFIG=hh\mcpsrv\dlgboxes_config.htm
+
+[MAP]
+#include "..\mcpsrv.rh"
+#include "..\mcpsrv.rh2"
+#include "..\lang\lang.rh"
+
+[MERGE FILES]
+salamand.chm
+zip.chm
+demoplug.chm
+demoview.chm
+demomenu.chm
+filecomp.chm
+7zip.chm
+dbviewer.chm
+ftp.chm
+checksum.chm
+checkver.chm
+handoff.chm
+ieviewer.chm
+mmviewer.chm
+pak.chm
+peviewer.chm
+pictview.chm
+regedt.chm
+renamer.chm
+splitcbn.chm
+tar.chm
+unarj.chm
+uncab.chm
+undelete.chm
+unfat.chm
+uniso.chm
+unlha.chm
+unmime.chm
+unrar.chm
+wmobile.chm
+winscp.chm
+nethood.chm
+unchm.chm
+automation.chm
+diskmap.chm
+
+[INFOTYPES]

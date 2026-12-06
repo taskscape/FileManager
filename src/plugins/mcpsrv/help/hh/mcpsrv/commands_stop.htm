@@ -1,0 +1,28 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<title>Stop Server command</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<link rel="stylesheet" type="text/css" href="../salamander_help.css" />
+<link rel="stylesheet" type="text/css" href="../salamander_help_shared.css" />
+</head>
+
+<body>
+<div id="help_page">
+<div class="header">File Manager: Plugins: MCP Server: Commands</div>
+<div class="page">
+<h1>Stop Server</h1>
+
+<p>Stops the MCP server. The listener closes, any open FTP sessions are closed, and the
+current session token is discarded. Clients that held the old token can no longer
+connect; starting the server again mints a new token.</p>
+
+<p>If an operation is still in progress, the server finishes shutting it down as it
+stops. To begin listening again, use <a href="../mcpsrv/commands_start.htm">Start
+Server</a>.</p>
+
+</div>
+<div class="footer">&#169; 2026 Taskscape Ltd</div>
+</div>
+</body>
+</html>
