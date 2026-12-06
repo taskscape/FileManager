@@ -247,6 +247,39 @@ static void LoadRegString(CSalamanderRegistryAbstract* registry, HKEY regKey, co
     }
 }
 
+// Isolated-test-only allowlist seam. Driving the native folder-picker in the
+// Configuration dialog from a .NET UI test is unreliable after a mid-test
+// RestartFileManager (the common item dialog's path edit silently no-ops), which
+// would make the confined disk<->FTP transfer tests flaky in the main gate. So --
+// exactly like SeedTestFtpBookmarkIfRequested in the FTP plug-in -- an isolated
+// test profile injects the allowed root(s) here via an environment variable. It
+// is inert in production: it does nothing unless FILEMANAGER_UI_ISOLATED == "1",
+// it only ever ADDS roots (it never clears confinement or touches
+// ReadBeyondRoots), and it is idempotent so a repeated LoadConfiguration cannot
+// duplicate a root. The value is one or more roots separated by ';' or newlines,
+// the exact format ParseRootAllowlist already accepts.
+static void SeedTestMcpRootsIfRequested()
+{
+    static bool alreadySeeded = false;
+    if (alreadySeeded)
+        return;
+
+    char isolated[8];
+    if (GetEnvironmentVariableA("FILEMANAGER_UI_ISOLATED", isolated, _countof(isolated)) == 0 ||
+        strcmp(isolated, "1") != 0)
+        return;
+
+    char roots[4096];
+    DWORD len = GetEnvironmentVariableA("FILEMANAGER_UI_MCP_ROOTS", roots, _countof(roots));
+    if (len == 0 || len >= _countof(roots))
+        return; // unset, or too long to be a plausible test root list -> leave the allowlist untouched
+
+    if (!Config.Roots.empty() && Config.Roots.back() != ';' && Config.Roots.back() != '\n')
+        Config.Roots.push_back(';');
+    Config.Roots.append(roots);
+    alreadySeeded = true;
+}
+
 void WINAPI
 CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistryAbstract* registry)
 {
@@ -277,6 +310,10 @@ CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRegistr
         LoadRegString(registry, regKey, CONFIG_ROOTS, MCP_MAX_ROOTS_BYTES, Config.Roots);
         LoadRegString(registry, regKey, CONFIG_AUDITPATH, MCP_MAX_AUDITPATH_BYTES, Config.AuditPath);
     }
+
+    // Test-only: let an isolated UI profile add allowed roots deterministically
+    // (inert in production; runs whether or not stored config exists).
+    SeedTestMcpRootsIfRequested();
 
     // Auto-start (C.7 AutoStart): start the server through the normal menu path once
     // Salamander is idle (fully loaded, no modal open), rather than binding a socket

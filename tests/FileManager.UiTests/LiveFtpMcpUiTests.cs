@@ -183,15 +183,16 @@ public sealed class LiveFtpMcpUiTests : McpUiTestBase
 
         await using var server = new LoopbackFtpServer(contentRoot);
 
+        // The download writes to a disk target, which must lie within the MCP root
+        // allowlist. Seed the workspace root as an allowed root deterministically via
+        // the isolated-mode env seam (FILEMANAGER_UI_MCP_ROOTS), set before the plug-in
+        // loads, rather than driving the Configuration dialog's folder picker (whose
+        // native path edit is unreliable after a mid-test restart).
         RestartFileManager(new Dictionary<string, string>
         {
             ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+            ["FILEMANAGER_UI_MCP_ROOTS"] = Workspace.RootDirectory,
         });
-
-        // The download writes to a disk target; configure the workspace root (which
-        // contains the -r target folder) as an allowed root before Start, when the
-        // listener reads the allowlist.
-        AddAllowlistRoot(Workspace.RootDirectory);
 
         var (endpoint, token) = StartServer();
         try
@@ -227,6 +228,72 @@ public sealed class LiveFtpMcpUiTests : McpUiTestBase
             // The server actually received a RETR (the driver drove the engine).
             Assert.That(server.Commands.Any(c => c.StartsWith("RETR", StringComparison.Ordinal)), Is.True,
                         $"The loopback server never received a RETR command. Received: [{string.Join(" | ", server.Commands)}].");
+        }
+        finally
+        {
+            StopServer();
+            TryDelete(contentRoot);
+        }
+    }
+
+    [Test]
+    public async Task Fs_copy_uploads_a_disk_file_to_the_loopback_over_an_ftp_url()
+    {
+        // The reverse cross-kind transfer (mcp-spec.md C.4.3 / T3.3): a disk source
+        // to an ftp: target is an upload. The source is a confined disk file (a
+        // READ, so it must also lie within the allowlist); the remote starts empty
+        // and must gain the file with the exact bytes, and the server must receive
+        // STOR, proving the driver drove the engine's upload pipeline.
+        var contentRoot = Path.Combine(UiTestSettings.TestDataRoot, "live-ftp-mcp", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(contentRoot);
+
+        await using var server = new LoopbackFtpServer(contentRoot);
+
+        // The upload READS the local source, which (the empty allowlist is
+        // fail-closed) must be within an allowed root. Seed the workspace root via
+        // the isolated-mode env seam before the plug-in loads (see the download
+        // test for why the dialog folder picker is avoided here).
+        RestartFileManager(new Dictionary<string, string>
+        {
+            ["FILEMANAGER_UI_FTP_BOOKMARK"] = $"127.0.0.1:{server.Port}",
+            ["FILEMANAGER_UI_MCP_ROOTS"] = Workspace.RootDirectory,
+        });
+
+        var uploadPayload = Enumerable.Range(0, 4096).Select(index => (byte)((index * 7) % 251)).ToArray();
+        var source = Workspace.SourcePath("uploadme.bin");
+        File.WriteAllBytes(source, uploadPayload);
+
+        var (endpoint, token) = StartServer();
+        try
+        {
+            using var client = new McpLoopbackClient(endpoint, token);
+            Assert.That(client.Initialize(out _), Is.EqualTo(HttpStatusCode.OK), "initialize failed.");
+            client.NotifyInitialized();
+
+            WaitForLoopbackBookmarkHandle(client, server.Port);
+            string target = $"ftp://127.0.0.1:{server.Port}/uploaded.bin";
+
+            var copied = client.CallTool("fs_copy", new { source, target }, out var status);
+            Assert.That(status, Is.EqualTo(HttpStatusCode.OK),
+                        $"fs_copy(disk->ftp) was not answered. {client.DescribeLastExchange()}");
+            Assert.That(IsError(copied), Is.False,
+                        $"fs_copy(disk->ftp) reported an error: {ToolCode(copied)} ({RawText(copied)}). " +
+                        $"Server received: [{string.Join(" | ", server.Commands)}]. {client.DescribeLastExchange()}");
+
+            var landedPath = Path.Combine(contentRoot, "uploaded.bin");
+            Assert.That(File.Exists(landedPath), Is.True,
+                        $"The upload did not produce the remote file. Server received: [{string.Join(" | ", server.Commands)}].");
+            Assert.That(File.ReadAllBytes(landedPath), Is.EqualTo(uploadPayload), "The uploaded bytes differ from the source.");
+
+            Assert.That(copied.TryGetProperty("structuredContent", out var structured), Is.True,
+                        "The copy result carried no structuredContent.");
+            long reported = structured.TryGetProperty("bytesCopied", out var bytes) && bytes.ValueKind == JsonValueKind.Number
+                ? bytes.GetInt64() : -1;
+            Assert.That(reported, Is.EqualTo(uploadPayload.Length),
+                        $"bytesCopied did not equal the source size. Result: {RawText(copied)}.");
+
+            Assert.That(server.Commands.Any(c => c.StartsWith("STOR", StringComparison.Ordinal)), Is.True,
+                        $"The loopback server never received a STOR command. Received: [{string.Join(" | ", server.Commands)}].");
         }
         finally
         {

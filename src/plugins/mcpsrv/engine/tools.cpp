@@ -907,6 +907,39 @@ ToolCallOutcome DoFsCopyOrMove(const std::string& tool, const JsonValue& args, M
         Audit(ctx, tool, "ok", source + " -> " + target, static_cast<long long>(landed));
         return Ok(SuccessResult("copied", ftpStructured));
     }
+    // fs_copy from a disk source to an ftp: target is an upload (T3.3): resolve
+    // the bookmark and transfer the confined local file (srcSpec was normalized +
+    // read-confined above) to the remote path. The ABI Upload reports no byte
+    // count either, so bytesCopied is the local source size; verified stays false.
+    if (srcSpec.kind == PathKind::Disk && dstSpec.kind == PathKind::Ftp && !isMove)
+    {
+        BookmarkHandle handle = 0;
+        std::string remote, code, message;
+        if (!ResolveFtpEndpoint(ctx, target, handle, remote, code, message))
+        {
+            Audit(ctx, tool, "error", target);
+            return Ok(ErrorResult(code, message));
+        }
+        OpResult ur = ctx.ftpOps->Upload(handle, srcSpec, remote, flags, progress);
+        if (!ur.ok)
+        {
+            Audit(ctx, tool, "error", ur.errorCode);
+            return Ok(ErrorResult(ur.errorCode.empty() ? "ftpError" : ur.errorCode,
+                                  ur.message.empty() ? "upload failed" : ur.message));
+        }
+        uint64_t sent = 0;
+        if (ctx.fileOps != nullptr)
+        {
+            StatResult st = ctx.fileOps->Stat(srcSpec);
+            if (st.ok && st.exists)
+                sent = st.size;
+        }
+        JsonValue ftpStructured = JsonValue::Object();
+        ftpStructured.Set("bytesCopied", JsonValue::Int(static_cast<long long>(sent)));
+        ftpStructured.Set("verified", JsonValue::Bool(false));
+        Audit(ctx, tool, "ok", source + " -> " + target, static_cast<long long>(sent));
+        return Ok(SuccessResult("copied", ftpStructured));
+    }
     if (srcSpec.kind == PathKind::Ftp || dstSpec.kind == PathKind::Ftp)
         return DoNotImplemented(tool, ctx);
     if (ctx.fileOps == nullptr)
