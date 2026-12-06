@@ -1,0 +1,119 @@
+//****************************************************************************
+//
+// Copyright (c) 2026 Taskscape Ltd
+//
+// This is a part of the File Manager SDK library.
+//
+//****************************************************************************
+
+//
+// lang_pl.rc2 - Polish language resources (not edited by Visual Studio)
+//
+
+#ifdef APSTUDIO_INVOKED
+#error this file is not editable by Microsoft Visual C++
+#endif //APSTUDIO_INVOKED
+
+// The Polish VERSIONINFO identity is applied before the shared VERSIONINFO
+// template include; the plugin's versinfo.rh2 is include-guarded, so these
+// overrides survive the template chain and keep POLISH.SLG valid for
+// IsSLGFileValid (version match + 0x0415 translation language).
+#include "..\..\versinfo.rh2"
+#undef VERSINFO_INTERNAL
+#define VERSINFO_INTERNAL    "POLISH"
+#undef VERSINFO_ORIGINAL
+#define VERSINFO_ORIGINAL    VERSINFO_INTERNAL ".SLG"
+#undef VERSINFO_SLG_COMMENT
+#define VERSINFO_SLG_COMMENT "Wersja polska"
+#define VERSINFO_TRANSLATION_LANG    0x0415
+#define VERSINFO_TRANSLATION_SUBLANG 0x0415
+#include "versinfo.rc2"
+
+STRINGTABLE
+{
+ IDS_PLUGINNAME,             "Serwer MCP"
+ IDS_ABOUT,                  "Informacje o wtyczce"
+ IDS_PLUGIN_DESCRIPTION,     "Udostępnia operacje na plikach i FTP z File Managera klientom Model Context Protocol przez połączenie lokalne (loopback)."
+ IDS_PLUGIN_HOME,            "www.taskscape.com"
+ IDS_MENU_START,             "&Uruchom serwer"
+ IDS_MENU_STOP,              "Za&trzymaj serwer"
+ IDS_MENU_STATUS,            "&Stan serwera..."
+ IDS_MENU_COPYTOKEN,         "&Kopiuj token"
+ IDS_MENU_CONFIG,            "K&onfiguracja..."
+ IDS_NOT_IMPLEMENTED,        "Ta funkcja nie jest jeszcze zaimplementowana w tej wersji."
+ IDS_SERVER_STARTED,         "Serwer MCP uruchomiony.\n\nPunkt końcowy:\t%s\nToken sesji:\t%s\n\nToken sesji zmienia się przy każdym uruchomieniu i jest wymagany przez klientów MCP."
+ IDS_SERVER_START_FAILED,    "Nie można uruchomić serwera MCP.\n\n%s"
+ IDS_SERVER_ALREADY_RUNNING, "Serwer MCP jest już uruchomiony.\n\nPunkt końcowy:\t%s"
+ IDS_SERVER_STOPPED,         "Serwer MCP zatrzymany."
+ IDS_SERVER_NOT_RUNNING,     "Serwer MCP nie jest uruchomiony."
+ IDS_STATUS_RUNNING,         "Serwer MCP: URUCHOMIONY\n\nPunkt końcowy:\t%s\nToken sesji:\t%s\nZaakceptowane połączenia:\t%u"
+ IDS_STATUS_STOPPED,         "Serwer MCP: ZATRZYMANY\n\nUżyj polecenia Uruchom serwer, aby wygenerować token sesji i rozpocząć nasłuchiwanie na 127.0.0.1."
+ IDS_CFG_PORT_RANGE,         "Podaj stały port z zakresu od 1 do 65535."
+ IDS_CFG_ROOT_NOT_DIR,       "To nie jest istniejący folder:\n\n%s"
+ IDS_CFG_BROWSE_ROOT_TITLE,  "Dodaj dozwolony katalog"
+ IDS_CFG_BROWSE_ROOT_TEXT,   "Klienci MCP uzyskają dostęp do plików w wybranym folderze."
+ IDS_CFG_AUDIT_TITLE,        "Plik dziennika audytu"
+ IDS_CFG_MAXKB_RANGE,        "Podaj limit rozmiaru dziennika audytu w KB (0 wyłącza rotację)."
+ IDS_STATUS_STATE_RUNNING,   "Uruchomiony"
+ IDS_STATUS_STATE_STOPPED,   "Zatrzymany"
+ IDS_STATUS_CONN_FMT,        "Zaakceptowane połączenia: %u"
+ IDS_STATUS_AUDIT_NONE,      "(brak zarejestrowanej aktywności audytu)"
+ IDS_UNLOAD_BUSY,            "Serwer MCP obsługuje właśnie żądanie. Zatrzymaj serwer lub poczekaj na zakończenie operacji, a następnie ponownie wyładuj wtyczkę."
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Dialogs (polskie szablony; ręcznie edytowane)
+//
+
+IDD_MCP_CONFIG DIALOGEX 0, 0, 290, 286
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "Konfiguracja serwera MCP"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        " Serwer ",IDC_STATIC_1,7,7,276,56
+    CONTROL         "Port a&utomatyczny (zalecane)",IDC_MCP_PORT_EPHEMERAL,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,14,18,254,10
+    CONTROL         "Port &stały:",IDC_MCP_PORT_FIXED,"Button",BS_AUTORADIOBUTTON,14,31,64,10
+    EDITTEXT        IDC_MCP_PORT,82,30,46,12,ES_AUTOHSCROLL | ES_NUMBER
+    CONTROL         "&Uruchamiaj serwer przy starcie File Managera",IDC_MCP_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,45,262,10
+    GROUPBOX        " Dozwolone katalogi dyskowe ",IDC_STATIC_2,7,67,276,100
+    LTEXT           "Operacje dyskowe są ograniczone do tych folderów. Gdy lista jest pusta, każda operacja dyskowa jest odrzucana.",IDC_STATIC_3,14,78,262,18
+    LISTBOX         IDC_MCP_ROOTS,14,98,200,46,LBS_NOINTEGRALHEIGHT | LBS_USETABSTOPS | WS_VSCROLL | WS_TABSTOP | WS_BORDER
+    PUSHBUTTON      "&Dodaj...",IDC_MCP_ROOT_ADD,220,98,56,14
+    PUSHBUTTON      "&Usuń",IDC_MCP_ROOT_REMOVE,220,116,56,14
+    CONTROL         "Zezwalaj na &odczyt poza tymi katalogami (zapis pozostaje ograniczony)",IDC_MCP_READBEYOND,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,150,262,12
+    GROUPBOX        " Operacje ",IDC_STATIC_4,7,171,276,38
+    CONTROL         "Domyślnie &nadpisuj, gdy wywołanie pomija flagę overwrite",IDC_MCP_DEFAULTOVERWRITE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,182,262,10
+    LTEXT           "Usuwanie, nadpisywanie i rekurencja zawsze wymagają jawnej zgody niezależnie od tego ustawienia.",IDC_STATIC_5,14,194,262,10
+    GROUPBOX        " Dziennik audytu ",IDC_STATIC_6,7,213,276,46
+    LTEXT           "Plik &dziennika:",IDC_STATIC_7,14,225,44,9
+    EDITTEXT        IDC_MCP_AUDITPATH,60,223,168,12,ES_AUTOHSCROLL
+    PUSHBUTTON      "&Przeglądaj...",IDC_MCP_AUDITBROWSE,232,222,44,14
+    LTEXT           "Ma&ks. rozmiar (KB, 0 = bez rotacji):",IDC_STATIC_8,14,242,160,9
+    EDITTEXT        IDC_MCP_AUDITMAXKB,178,240,50,12,ES_AUTOHSCROLL | ES_NUMBER
+    DEFPUSHBUTTON   "OK",IDOK,124,266,50,14,WS_GROUP
+    PUSHBUTTON      "Anuluj",IDCANCEL,178,266,50,14
+    PUSHBUTTON      "Pomoc",IDHELP,232,266,50,14
+END
+
+IDD_MCP_STATUS DIALOGEX 0, 0, 274, 232
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "Stan serwera MCP"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        " Serwer ",IDC_STATIC_1,7,7,260,109
+    LTEXT           "Stan:",IDC_STATIC_2,14,20,52,9
+    LTEXT           "Zatrzymany",IDC_MCP_ST_STATE,70,20,190,9
+    LTEXT           "Punkt końcowy:",IDC_STATIC_3,14,37,52,9
+    EDITTEXT        IDC_MCP_ST_ENDPOINT,70,35,132,12,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "K&opiuj",IDC_MCP_ST_ENDPOINT_COPY,208,34,52,14
+    LTEXT           "Token:",IDC_STATIC_4,14,55,52,9
+    EDITTEXT        IDC_MCP_ST_TOKEN,70,53,132,12,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "Kop&iuj",IDC_MCP_ST_TOKEN_COPY,208,52,52,14
+    CONTROL         "&Pokaż token",IDC_MCP_ST_TOKEN_REVEAL,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,70,69,120,10
+    LTEXT           "Zaakceptowane połączenia: 0",IDC_MCP_ST_CONN,14,85,246,9
+    PUSHBUTTON      "&Uruchom",IDC_MCP_ST_START,14,98,74,14
+    PUSHBUTTON      "Za&trzymaj",IDC_MCP_ST_STOP,94,98,74,14
+    GROUPBOX        " Dziennik audytu ",IDC_STATIC_5,7,120,260,86
+    EDITTEXT        IDC_MCP_ST_AUDIT,14,131,246,68,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    DEFPUSHBUTTON   "Zamknij",IDCANCEL,217,211,50,14,WS_GROUP
+END

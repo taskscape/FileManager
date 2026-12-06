@@ -83,7 +83,7 @@ Run the complete local equivalent of the GitHub release gate and installer-build
 .\scripts\runtests.ps1 -ReleasePipeline -BaseCommit HEAD^ -BuildNumber 0
 ```
 
-`-ReleasePipeline` applies the release category filter and unexpected-skip policy, omits the nightly Application Verifier diagnostic, then preflights the cached, SHA-256- and Authenticode-verified Inno Setup compiler in portable current-user mode before building `Release|x64`. The preflight has a bounded installer timeout and retains a wrapper diagnostic log even when Inno Setup cannot create its own log. It audits Release PE hardening, re-runs the native regression subset, verifies the private symbol index, stages the installer, and compiles it. Provisioning logs are retained below the runner temporary directory for diagnosis. It deliberately does not publish a GitHub release. Pass `-KeepBuildArtifacts` to retain the isolated Debug and Release build trees after diagnosis.
+`-ReleasePipeline` applies the release category filter and unexpected-skip policy, omits the nightly Application Verifier diagnostic, then preflights the cached, SHA-256- and Authenticode-verified Inno Setup compiler in portable current-user mode before building `Release|x64`. The preflight has a bounded installer timeout and retains a wrapper diagnostic log even when Inno Setup cannot create its own log. It audits Release PE hardening, re-runs the native regression subset, verifies the private symbol index, stages the installer, and compiles it. Staging builds `mcpsrv-stdio.exe` into the MCP plug-in output tree, audits it for the same PE mitigations as every other shipped binary, and a required-payload guard then fails packaging unless `mcpsrv.spl`, both of its language modules, and the stdio proxy are all present. Provisioning logs are retained below the runner temporary directory for diagnosis. It deliberately does not publish a GitHub release. Pass `-KeepBuildArtifacts` to retain the isolated Debug and Release build trees after diagnosis.
 
 Unlike the ordinary runner, release-pipeline mode refuses ambient UI roots and uses the same fresh-volume topology as Actions. It tests uncommitted local changes so developers can validate the exact snapshot they intend to push; GitHub then exercises that snapshot once committed. Its generated `TestResults\runtests-release-gate-*\runtests-v145.trx` is the local counterpart of the uploaded GitHub test artifact.
 
@@ -112,6 +112,14 @@ The Delivery Handoff engine tests build and run without the application:
 ```powershell
 msbuild .\tests\HandoffEngineTests\HandoffEngineTests.vcxproj /p:Configuration=Debug /p:Platform=x64
 .\tests\HandoffEngineTests\x64\Debug\HandoffEngineTests.exe
+```
+
+The MCP protocol engine tests build and run the same way, taking an optional group
+filter (for example `Framing` or `PathConfinement`) as their first argument:
+
+```powershell
+msbuild .\tests\McpEngineTests\McpEngineTests.vcxproj /p:Configuration=Debug /p:Platform=x64
+.\tests\McpEngineTests\x64\Debug\McpEngineTests.exe
 ```
 
 The process-scoped execution-policy bypass does not change the machine-wide policy.
@@ -256,6 +264,9 @@ The toolbar icon coverage check has no parameters:
 | `test-bzip2-compatibility.ps1` | Compiles the checked-in bzip2 sources and checks golden and legacy streams, truncation rejection, and the malformed fuzz-vector corpus. Supports `-Architecture x64` and `x86`. |
 | `test-handoff-spec-parser.ps1` | Compiles the Delivery Handoff specification parser from the plug-in's engine sources, checks that every template and `tests/handoff-specs/valid` input validates cleanly, compares each `invalid` and `hostile` input with its `.expected` findings (`CODE line:column`), and with `-Iterations N` soaks deterministic byte-flip, truncation, duplication, and deep-nesting mutations (each parse under one second). Supports `-Architecture x64` and `x86`; the nightly workflow runs 250 iterations. |
 | `HandoffEngineTests` (Debug x64) | Native console host for the Delivery Handoff engine: JSON and specification validation, globs and bounded regular expressions, naming templates and transliteration, scanning (junctions, links, limits, cancellation), selection and revisions, format signatures, generated PDFs (Windows.Data.Pdf) and images (WIC, PSD headers), evidence, planning, outputs, staging with fault injection at every file-system call, publication by handle, stale partial folders, and package verification. All fixtures live below a GUID folder in `%TEMP%` and are removed. |
+| `test-mcp-engine.ps1` | Compiles the host-independent MCP protocol engine from `src/plugins/mcpsrv/engine` with only `-I engine -I src` and no plug-in, host, or SDK library, then drives JSON-RPC framing, the Streamable-HTTP lifecycle gate, the tool catalogue and schema validation, path confinement and the delete/overwrite/recursion guards, progress and cancellation, and audit redaction against in-memory seam doubles. Compiles identically with and without `/J` to prove no `char`-signedness dependence. Supports `-Architecture x64` and `x86`. |
+| `test-mcp-fileops.ps1`, `test-mcp-http-server.ps1`, `test-mcp-http-socket.ps1`, `test-mcp-stdio-proxy.ps1`, `test-mcp-audit.ps1`, `test-mcp-ftpops-bridge.ps1`, `test-mcp-ftpops-marshalled.ps1`, `test-ftp-automation-resolution.ps1` | The rest of the SDK-free MCP server stack, each built as the plug-in builds it (`PrecompiledHeader=NotUsing`, both `char` signednesses) and driven without the plug-in host: the Win32 `\\?\` disk backend on a real temp file system, the bearer-token/Streamable-HTTP endpoint over an in-memory byte channel, the loopback-socket server end to end on `127.0.0.1`, the `mcpsrv-stdio.exe` proxy as a real child process, the rotating token-prefix-only audit log, the `IFtpOps` bridge over `IFTPAutomation` (no password exposure), the bridge's main-thread marshalling split (OpenSession/CloseSession and enumeration hopped to the config-owning thread, the blocking transfer left on the worker thread), and the FTP-automation export version negotiation. Each supports `-Architecture x64` and `x86`. |
+| `McpEngineTests` (Debug x64) | Native console host for the MCP protocol engine, a filterable self-registering suite over the same engine translation units as `test-mcp-engine.ps1`: framing acceptance/rejection and body/string/nesting limits, the lifecycle gate (initialize version negotiation, pre-init rejection, shutdown re-gating), the tool catalogue and per-argument schema validation, path normalization and confinement with the destructive-op guards, audit redaction, and progress/cancellation. It links no plug-in, host, socket, or FTP code and runs against in-memory doubles. Runs in `scripts/runtests.ps1` only; CI gates the identical engine through the `test-mcp-engine.ps1` boundary probe, whose tables are a superset. |
 | `test-cmark-gfm-hardening.ps1` | Compiles the production Markdown renderer, compares retained snapshots, checks safe link and raw-HTML behavior, exercises extension combinations, and enforces input, nesting, node, and output limits. |
 | `test-7zip-compatibility.ps1` | Archives the retained corpus through the exact built wrapper/library pair, compares independent-oracle extraction manifests, and rejects named header, payload, and footer corruption regressions. |
 | `test-sqlite-recovery.ps1` | Exercises the supplied SQLite DLL with WAL/FULL settings, interrupted transactions, committed-row recovery, integrity checks, and controlled b-tree corruption detection. |
@@ -982,6 +993,17 @@ Every case seeds the quick-start working material of `handoff-spec.md` A.5.1 (th
 - `Invalid_specification_reports_line_and_column` — the validate dialog lists `HO-SPEC-001` at line 3 with a column.
 - `New_specification_from_template_never_overwrites` — the template is written byte-for-byte to `.handoff`, and a second create on the same path is refused without changing the file.
 - `Unicode_and_long_paths_are_staged` — a Polish name is transliterated and a CJK name below a working path longer than 300 characters is staged under a portable name.
+
+#### `McpServerUiTests` — MCP Server plug-in
+
+Each case launches a fresh FileManager, drives the plug-in's Plugins-menu commands (Start / Stop / Configuration) through its process-specific menu IDs, then speaks the real MCP-over-HTTP protocol to the loopback endpoint and token the running server reports in its start message box. The plug-in must be deployed beside the executable; its absence fails the fixture. The FTP download case is deferred with the FTP automation phase.
+
+- `Start_reports_a_loopback_endpoint_and_token_then_stop_releases_the_port` — Start surfaces a `http://127.0.0.1:<port>` endpoint and a 64-hex session token, an authenticated `initialize` is accepted, and after Stop the listen socket no longer accepts a connection.
+- `A_request_without_a_valid_token_is_rejected` — a call with no bearer token and one with a wrong token both return HTTP 401 with JSON-RPC `-32001`, while the correct token is accepted, proving the gate rejects the token rather than the request shape.
+- `An_authenticated_session_lists_the_tool_catalogue` — after `initialize` and `notifications/initialized`, `tools/list` advertises `fs_copy`, `fs_list`, and the FTP tools.
+- `The_listener_binds_loopback_only` — the endpoint host is `127.0.0.1`, the loopback port accepts while running, and no non-loopback local IPv4 address accepts on that port.
+- `A_disk_copy_outside_the_allowlist_is_refused` — with the default empty allowlist (fail-closed) an authenticated `fs_copy` of a real file returns `accessDenied` and produces no target.
+- `A_disk_copy_within_an_allowed_root_completes_end_to_end` — after adding the workspace root through the Configuration dialog's folder picker, the same `fs_copy` succeeds and the copied bytes match the source while the source is left intact.
 
 #### `ApplicationVerifierStartupUiTests`
 

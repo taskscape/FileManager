@@ -171,6 +171,10 @@
     </ClCompile>
     <ClCompile Include="..\ftp.cpp">
     </ClCompile>
+    <ClCompile Include="..\ftpautomation.cpp">
+    </ClCompile>
+    <ClCompile Include="..\ftpautomation_ops.cpp">
+    </ClCompile>
     <ClCompile Include="..\ftp2.cpp">
     </ClCompile>
     <ClCompile Include="..\ftp3.cpp">
@@ -264,6 +268,12 @@
     <ClInclude Include="..\dialogs.h">
     </ClInclude>
     <ClInclude Include="..\ftp.h">
+    </ClInclude>
+    <ClInclude Include="..\ftpautomation.h">
+    </ClInclude>
+    <ClInclude Include="..\ftpautomation_ops.h">
+    </ClInclude>
+    <ClInclude Include="..\ftpbookmark_map.h">
     </ClInclude>
     <ClInclude Include="..\ftputils.h">
     </ClInclude>

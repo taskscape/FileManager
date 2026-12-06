@@ -2,3 +2,8 @@ LIBRARY FTP.SPL
 
 EXPORTS SalamanderPluginEntry
 EXPORTS SalamanderPluginGetReqVer
+
+; Private FTP automation interface (mcp-spec.md C.4.1). ABI-freeze: this export
+; and IFTPAutomation form a versioned contract between two separately built DLLs;
+; methods are only appended, signatures frozen. See src/plugins/ftp/ftpautomation.h.
+EXPORTS GetFTPAutomationInterface

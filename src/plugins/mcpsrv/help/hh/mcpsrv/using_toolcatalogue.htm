@@ -1,0 +1,82 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<title>Tool catalogue</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<link rel="stylesheet" type="text/css" href="../salamander_help.css" />
+<link rel="stylesheet" type="text/css" href="../salamander_help_shared.css" />
+</head>
+
+<body>
+<div id="help_page">
+<div class="header">File Manager: Plugins: MCP Server: Using</div>
+<div class="page">
+<h1>Tool Catalogue</h1>
+
+<p>Once a client has connected and authenticated, it discovers the tools below. Each
+tool takes a small set of named arguments and returns a structured result. Paths are
+plain strings: a local path such as <i>C:\work</i>, a UNC path such as
+<i>\\server\share\folder</i>, or an FTP path such as <i>ftp://user@host:port/path</i>.
+For saved FTP hosts the client addresses a bookmark by its <i>handle</i>, so it never
+needs a host name or a password.</p>
+
+<h4>File-system tools</h4>
+<dl>
+<dt><i>fs_list</i></dt>
+<dd>List a directory. Arguments: <i>path</i>, optional <i>glob</i> and
+<i>maxEntries</i>. Returns an array of entries with name, kind, size, modification time
+and attributes. Works on disk, UNC and <i>ftp:</i> paths.</dd>
+
+<dt><i>fs_stat</i></dt>
+<dd>Describe one path. Argument: <i>path</i>. Returns whether it exists and, if so, its
+kind, size, modification time and attributes.</dd>
+
+<dt><i>fs_copy</i></dt>
+<dd>Copy a file. Arguments: <i>source</i>, <i>target</i>, optional <i>overwrite</i>.
+When one endpoint is a disk path and the other is an <i>ftp:</i> path the copy becomes a
+download or an upload through the FTP plugin.</dd>
+
+<dt><i>fs_move</i></dt>
+<dd>Move or rename. Arguments: <i>source</i>, <i>target</i>, optional <i>overwrite</i>.
+A move across volumes or kinds is performed as a copy followed by a delete of the
+source.</dd>
+
+<dt><i>fs_delete</i></dt>
+<dd>Delete a file or directory. Arguments: <i>path</i>, optional <i>recursive</i>, and
+<i>allowDelete</i> which must be <b>true</b> for the deletion to proceed. A recursive
+delete will not cross a directory reparse point unless that is explicitly requested.</dd>
+
+<dt><i>fs_mkdir</i></dt>
+<dd>Create a directory, including any missing intermediate directories. Argument:
+<i>path</i>.</dd>
+</dl>
+
+<h4>FTP tools</h4>
+<dl>
+<dt><i>ftp_list_bookmarks</i></dt>
+<dd>Enumerate your saved FTP hosts as an array of
+<i>{handle, name, host, port, user, protocol, savePassword}</i>. It <b>never</b> returns
+a password; <i>savePassword</i> only indicates whether a non-interactive connection is
+possible.</dd>
+
+<dt><i>ftp_open</i></dt>
+<dd>Open a session to a saved host. Argument: <i>handle</i>. Uses the stored credential
+in-process; if the host has no usable stored credential the tool reports
+<i>interactiveRequired</i> and does nothing.</dd>
+
+<dt><i>ftp_list</i></dt>
+<dd>List a remote directory of an open host. Arguments: <i>handle</i>,
+<i>remotePath</i>. This is a convenience equivalent to <i>fs_list</i> on an <i>ftp:</i>
+path.</dd>
+</dl>
+
+<p>The transfer tools also accept a bookmark <i>handle</i> form, so a client can transfer
+to or from a saved host without composing an <i>ftp://</i> URL. See the
+<a href="../mcpsrv/using_security.htm">Security Model</a> for how these operations are
+contained.</p>
+
+</div>
+<div class="footer">&#169; 2026 Taskscape Ltd</div>
+</div>
+</body>
+</html>

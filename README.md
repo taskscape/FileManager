@@ -15,6 +15,7 @@ File Manager is a fast and reliable two-panel file manager for Windows. It is de
   - [Reorganize](#reorganize)
   - [Delivery Handoff](#delivery-handoff)
   - [Infostacker publishing](#infostacker-publishing)
+  - [MCP server](#mcp-server)
 - [User manual](manual.md)
 - [Origin](#origin)
 - [What's new in 6.0](#whats-new-in-60)
@@ -37,6 +38,7 @@ File Manager is a fast and reliable two-panel file manager for Windows. It is de
 - **Archives and network access:** Open, pack, and unpack supported archives; use the FTP plugin for FTP/FTPS transfers. Plugins also extend the file systems, viewers, and other commands available in the manager.
 - **Reorganize and Delivery Handoff:** Preview and review a folder rearrangement before applying it, or assemble and verify a delivery package from a reusable specification. Both workflows are described below.
 - **Infostacker publishing:** Publish one selected file from a review window and automatically copy its public link, with a Fluent document-upload icon and English/Polish UI.
+- **MCP server:** Expose file and FTP operations to an MCP-compatible AI client over a loopback-only, token-gated endpoint that is off by default and confined to an allowlist of roots. Described below.
 
 ### Reorganize
 
@@ -55,6 +57,14 @@ The **Delivery Handoff** plugin builds a new delivery package from files in the 
 Select one file in a local or UNC folder, then choose **Plugins → Infostacker → Publish to Infostacker…**. Check the file path and click **Publish**. The window shows upload progress and the result. After success, the public URL is copied to the clipboard and remains visible; **Copy link** retries copying if another application holds the clipboard. Closing the review before publishing sends nothing.
 
 The plugin follows NoteManager's Infostacker integration: anonymous multipart upload to `https://shr.infostacker.com/sharing/uploadmarkdownwithfiles`, using `markdown` and `files` fields, followed by a public `/sharing/{id}` link. Other file types are attached to a generated Markdown page. UTF-8 `.md`/`.markdown` files publish their text with a filename title and explicitly embedded `![[files]]` from the selected file's folder tree. See the [manual](manual.md#infostacker-publishing) for limits and attachment resolution.
+
+### MCP server
+
+The **MCP server** plugin (`mcpsrv.spl`) lets an [MCP](https://modelcontextprotocol.io)-compatible AI assistant drive file operations through the manager. It is **off by default** and is started from **Plugins → MCP Server → Start**; Start mints a fresh session bearer token and reports the `http://127.0.0.1:<port>` endpoint it is listening on. The listener binds loopback only (`127.0.0.1`), so nothing off the machine can reach it, and every request must carry the session token.
+
+The server advertises nine tools: `fs_list`, `fs_stat`, `fs_copy`, `fs_move`, `fs_delete`, `fs_mkdir` for files, and `ftp_list_bookmarks`, `ftp_open`, `ftp_list` for FTP. Disk and UNC paths are confined to a configurable **allowlist of roots** that is fail-closed when empty (a path outside every root is refused before anything runs), set under **Plugins → MCP Server → Configuration…**. Destructive or overwriting actions are individually guarded — deletes need `allowDelete`, replacements need `overwrite`, recursive directory removal needs `recursive`, all off unless the caller opts in.
+
+The `fs_*` tools also operate on `ftp://host[:port]/path` URLs, which resolve to a matching **saved FTP bookmark** and run headlessly (no panel, dialogs, or wait windows) by reusing the FTP plugin's own transfer engine: listing, download (`ftp` → disk), upload (disk → `ftp`), delete, mkdir, stat, and cross-endpoint copy/move (including `ftp` → `ftp`, staged through a bounded temp file). A stored bookmark password never crosses the MCP boundary — it is decrypted only inside the FTP plugin, used for the connection, and wiped on close — and the audit log records only an action trail with secrets redacted and the token reduced to its prefix. A separate `mcpsrv-stdio.exe` proxy bridges stdio-only MCP clients to the loopback endpoint. See [mcp-spec.md](mcp-spec.md) for the full protocol, security model, and tool schemas.
 
 ## Origin
 
@@ -95,6 +105,7 @@ The highlights below cover repository work from **March through October 2026**, 
 - Bundled engines were upgraded: [7-Zip 26.02](src/plugins/7zip/doc/upgrade-26.02.md), zlib, SQLite (with defined recovery behavior), bzip2, and cmark-gfm.
 - UnRAR plugin loading was restored; 64-bit file-size handling was applied to the active plug-in readers.
 - New **Delivery Handoff** plugin [builds and verifies delivery packages](#delivery-handoff) from reusable `*.handoff.json` specifications, with reviewable findings and hash-verified manifests.
+- New **MCP server** plugin [exposes file and FTP operations to MCP-compatible AI clients](#mcp-server) over a loopback-only, token-gated endpoint that is off by default, confined to an allowlist of roots, and guards every destructive action; FTP runs headlessly through saved bookmarks without the stored password ever crossing the boundary.
 
 ### Build, tests, and releases
 

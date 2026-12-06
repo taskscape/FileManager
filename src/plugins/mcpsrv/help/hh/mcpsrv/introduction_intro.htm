@@ -1,0 +1,51 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<title>Introducing the MCP Server plugin</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<link rel="stylesheet" type="text/css" href="../salamander_help.css" />
+<link rel="stylesheet" type="text/css" href="../salamander_help_shared.css" />
+</head>
+
+<body>
+<div id="help_page">
+<div class="header">File Manager: Plugins: MCP Server: Introduction</div>
+<div class="page">
+<h1>Introducing the MCP Server Plugin</h1>
+
+<p>The MCP Server plugin lets a <i>Model Context Protocol</i> (MCP) client &#8212; for
+example an AI assistant &#8212; drive File Manager's file and FTP operations through a
+small local server. The client can list, inspect, copy, move, delete and create files
+on local and network paths, and transfer files to and from your saved FTP hosts,
+without you having to script anything.</p>
+
+<p>The server is designed to be safe by default:</p>
+<ul>
+<li>It is <b>off until you start it</b>, and it mints a fresh session token on every
+start.</li>
+<li>It listens <b>only on the loopback address</b> (127.0.0.1); connections from other
+machines are never accepted.</li>
+<li>Every request must present the session token; requests without it are rejected.</li>
+<li>Disk access is confined to an <b>allow-list of folders</b> you choose. With the list
+empty, every disk operation is denied.</li>
+<li>Deleting, overwriting and recursive operations are <b>individually guarded</b> and
+never happen implicitly.</li>
+<li>Saved FTP passwords are used in-process by the FTP plugin and <b>never cross to the
+client</b> or appear in the audit log.</li>
+</ul>
+
+<p>To get started, open <a href="../mcpsrv/commands_start.htm">Start Server</a> and point
+your MCP client at the endpoint and token shown in the
+<a href="../mcpsrv/dlgboxes_status.htm">Server Status</a> window. See the
+<a href="../mcpsrv/using_toolcatalogue.htm">Tool Catalogue</a> for what a client can do
+and the <a href="../mcpsrv/using_security.htm">Security Model</a> for how access is
+contained.</p>
+
+<p>See <a href="ms-its:salamand.chm::/hh/salamand/plugins_using.htm">Using Plugins</a>
+for general information about plugins.</p>
+
+</div>
+<div class="footer">&#169; 2026 Taskscape Ltd</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,65 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<title>Security model</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<link rel="stylesheet" type="text/css" href="../salamander_help.css" />
+<link rel="stylesheet" type="text/css" href="../salamander_help_shared.css" />
+</head>
+
+<body>
+<div id="help_page">
+<div class="header">File Manager: Plugins: MCP Server: Using</div>
+<div class="page">
+<h1>Security Model</h1>
+
+<p>The MCP Server exposes real file and FTP operations, so access is contained by
+several independent controls. They apply together; weakening one does not remove the
+others.</p>
+
+<h4>Loopback only</h4>
+<p>The server binds only the loopback address 127.0.0.1 (and optionally the IPv6
+loopback). A connection whose peer is not the local machine is closed immediately, so
+the server is never reachable from the network.</p>
+
+<h4>Session token</h4>
+<p>Each time you start the server it mints a new, cryptographically random session
+token. Every request must present it; a request without the token is rejected. The token
+is shown in the <a href="../mcpsrv/dlgboxes_status.htm">Server Status</a> window and can
+be copied from there or with <a href="../mcpsrv/commands_copytoken.htm">Copy Token</a>.
+Because it changes on every start, stopping the server invalidates every client that
+held the old token.</p>
+
+<h4>Allowed disk roots (fail-closed)</h4>
+<p>Disk operations are confined to the folders you list in
+<a href="../mcpsrv/dlgboxes_config.htm">Configuration</a>. A path outside every allowed
+root is refused. If the list is empty, <b>every</b> disk operation is denied: the server
+fails closed rather than exposing the whole machine. You may optionally allow reads
+outside the roots while keeping writes confined.</p>
+
+<h4>Guarded destructive operations</h4>
+<p>Deleting, overwriting and recursion never happen implicitly. A delete requires the
+caller to pass <i>allowDelete</i>; overwriting an existing target requires
+<i>overwrite</i>; a recursive delete requires <i>recursive</i> and still will not cross a
+directory reparse point unless that is separately requested. The same guards are applied
+again on the FTP side.</p>
+
+<h4>FTP credentials never leave the plugin</h4>
+<p>Saved FTP passwords stay inside the FTP plugin. The bookmark list a client sees
+carries only descriptive fields &#8212; name, host, port, user and whether a stored
+credential exists &#8212; never a password, encrypted or decrypted. Connections use the
+stored credential in-process; a host without a usable stored credential reports
+<i>interactiveRequired</i> instead of prompting.</p>
+
+<h4>Audit log</h4>
+<p>Every tool call can be recorded to an append-only audit log that you configure. The
+log records what was done, but never a password or a full token &#8212; only a short
+token prefix &#8212; so it is safe to keep and review. See
+<a href="../mcpsrv/dlgboxes_config.htm">Configuration</a> for the log file and its size
+limit.</p>
+
+</div>
+<div class="footer">&#169; 2026 Taskscape Ltd</div>
+</div>
+</body>
+</html>

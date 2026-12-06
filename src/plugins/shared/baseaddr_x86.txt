@@ -155,3 +155,10 @@ lang_pl_reorganize  0x44800000
 infostacker              0x2b000000
 lang_infostacker         0x2b100000
 lang_pl_infostacker      0x2b200000
+
+; MCP Server reserves a contiguous block above infostacker, same pattern (mcp-spec.md T0.1).
+; The .slg packs are tiny; the SPL grows in later phases, so re-verify the SPL/lang_mcpsrv
+; gap with dumpbin after each build and move the SPL down if the Debug image exceeds 1 MB.
+mcpsrv                   0x2b300000
+lang_mcpsrv              0x2b400000
+lang_pl_mcpsrv           0x2b500000

@@ -1,0 +1,107 @@
+//****************************************************************************
+//
+// Copyright (c) 2026 Taskscape Ltd
+//
+// This is a part of the File Manager SDK library.
+//
+//****************************************************************************
+
+// WARNING: cannot be replaced by "#pragma once" because it is included from .rc file and it seems resource compiler does not support "#pragma once"
+#ifndef __MCPSRV_RH2
+#define __MCPSRV_RH2
+
+#if defined(APSTUDIO_INVOKED) && !defined(APSTUDIO_READONLY_SYMBOLS)
+#error this file is not editable by Microsoft Visual C++
+#endif //defined(APSTUDIO_INVOKED) && !defined(APSTUDIO_READONLY_SYMBOLS)
+
+// String resources (shared ids between the SPL and the .slg language modules)
+#define IDS_PLUGINNAME           46
+#define IDS_ABOUT                47
+#define IDS_PLUGIN_DESCRIPTION   48
+#define IDS_PLUGIN_HOME          49
+#define IDS_MENU_START           50
+#define IDS_MENU_STOP            51
+#define IDS_MENU_STATUS          52
+#define IDS_MENU_COPYTOKEN       53
+#define IDS_MENU_CONFIG          54
+#define IDS_NOT_IMPLEMENTED      55
+// Server lifecycle feedback (T0.2). Shared ids between the SPL and .slg modules.
+#define IDS_SERVER_STARTED       56
+#define IDS_SERVER_START_FAILED  57
+#define IDS_SERVER_ALREADY_RUNNING 58
+#define IDS_SERVER_STOPPED       59
+#define IDS_SERVER_NOT_RUNNING   60
+#define IDS_STATUS_RUNNING       61
+#define IDS_STATUS_STOPPED       62
+
+// Configuration dialog runtime strings (T4.1 / C.8). Control labels live in the
+// dialog template; these are the messages and browse captions shown at run time.
+#define IDS_CFG_PORT_RANGE       63
+#define IDS_CFG_ROOT_NOT_DIR     64
+#define IDS_CFG_BROWSE_ROOT_TITLE 65
+#define IDS_CFG_BROWSE_ROOT_TEXT 66
+#define IDS_CFG_AUDIT_TITLE      67
+#define IDS_CFG_MAXKB_RANGE      68
+
+// Status window runtime strings (T4.5 / C.8). The running/stopped indicator and
+// the accepted-connection line are set at run time; everything else is a static
+// caption in the dialog template.
+#define IDS_STATUS_STATE_RUNNING 69
+#define IDS_STATUS_STATE_STOPPED 70
+#define IDS_STATUS_CONN_FMT      71
+#define IDS_STATUS_AUDIT_NONE    72
+
+// Shown when a voluntary unload is refused because an operation is in flight (T4.6).
+#define IDS_UNLOAD_BUSY          73
+
+// Help context ids (one per menu command)
+#define IDH_START                900
+#define IDH_STOP                 901
+#define IDH_STATUS               902
+#define IDH_COPYTOKEN            903
+#define IDH_CONFIG               904
+
+// Dialog templates (shared ids between the SPL and the .slg modules). Resource
+// range starts at 8000; control range at 8200 (see mcpsrv.rh APS_NEXT values).
+#define IDD_MCP_CONFIG           8000
+#define IDD_MCP_STATUS           8001
+
+// IDD_MCP_CONFIG controls
+#define IDC_MCP_PORT_EPHEMERAL   8200
+#define IDC_MCP_PORT_FIXED       8201
+#define IDC_MCP_PORT             8202
+#define IDC_MCP_AUTOSTART        8203
+#define IDC_MCP_ROOTS            8204
+#define IDC_MCP_ROOT_ADD         8205
+#define IDC_MCP_ROOT_REMOVE      8206
+#define IDC_MCP_READBEYOND       8207
+#define IDC_MCP_DEFAULTOVERWRITE 8208
+#define IDC_MCP_AUDITPATH        8209
+#define IDC_MCP_AUDITBROWSE      8210
+#define IDC_MCP_AUDITMAXKB       8211
+
+// IDD_MCP_STATUS controls (8220+ so they never clash with the config block above)
+#define IDC_MCP_ST_STATE         8220
+#define IDC_MCP_ST_ENDPOINT      8221
+#define IDC_MCP_ST_ENDPOINT_COPY 8222
+#define IDC_MCP_ST_TOKEN         8223
+#define IDC_MCP_ST_TOKEN_REVEAL  8224
+#define IDC_MCP_ST_TOKEN_COPY    8225
+#define IDC_MCP_ST_CONN          8226
+#define IDC_MCP_ST_AUDIT         8227
+#define IDC_MCP_ST_START         8228
+#define IDC_MCP_ST_STOP          8229
+
+// Static labels and group boxes. winresrc.h (included by lang.rc) does not define
+// the MFC IDC_STATIC (-1), so -- like every other plugin here -- each static gets
+// its own id; distinct ids also let the Translator address every caption per .slg.
+#define IDC_STATIC_1             8100
+#define IDC_STATIC_2             8101
+#define IDC_STATIC_3             8102
+#define IDC_STATIC_4             8103
+#define IDC_STATIC_5             8104
+#define IDC_STATIC_6             8105
+#define IDC_STATIC_7             8106
+#define IDC_STATIC_8             8107
+
+#endif // __MCPSRV_RH2

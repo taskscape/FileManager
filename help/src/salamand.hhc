@@ -929,6 +929,15 @@
 		</UL>
 
 		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="MCP Server">
+			</OBJECT>
+		<UL>
+			<OBJECT type="text/sitemap">
+				<param name="Merge" value="mcpsrv.chm::\mcpsrv.hhc">
+			</OBJECT>
+		</UL>
+
+		<LI> <OBJECT type="text/sitemap">
 			<param name="Name" value="Check Version">
 			</OBJECT>
 		<UL>

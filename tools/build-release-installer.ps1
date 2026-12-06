@@ -60,6 +60,21 @@ try {
     }
 
     $releaseArtifactRoot = Join-Path $releaseBuildRoot 'salamander\Release_x64'
+
+    # mcpsrv-stdio.exe is the MCP stdio<->loopback proxy: a standalone console app
+    # deliberately kept out of salamand.sln (its vcxproj documents why), so build it
+    # explicitly for Release x64 and place it beside mcpsrv.spl in the plug-in output
+    # tree. The generic plug-in payload copy in prepare_installer.ps1 then stages it,
+    # the required-payload guard enforces it, and the PE-hardening audit below covers
+    # it like every other shipped binary (mcp-spec.md T5.1 / T7.4).
+    $mcpStdioProject = Join-Path $repositoryRoot 'src\plugins\mcpsrv-stdio\vcxproj\mcpsrv-stdio.vcxproj'
+    $mcpPluginOutput = Join-Path $releaseArtifactRoot 'plugins\mcpsrv'
+    New-Item -ItemType Directory -Force -Path $mcpPluginOutput | Out-Null
+    & msbuild $mcpStdioProject /m:$MaxBuildNodes /t:Build /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=$PlatformToolset /p:PreferredToolArchitecture=x64 ('/p:OutDir=' + $mcpPluginOutput + '\') ('/p:IntDir=' + (Join-Path $releaseBuildRoot 'Intermediate\mcpsrv-stdio') + '\')
+    if ($LASTEXITCODE -ne 0) {
+        throw "Building the MCP stdio proxy failed with exit code $LASTEXITCODE."
+    }
+
     # Keep the installer-bound PE audit immediately after the exact Release build that produced its inputs.
     & (Join-Path $repositoryRoot 'tools\audit-pe-hardening.ps1') -BuildRoot $releaseArtifactRoot
     if ($LASTEXITCODE -ne 0) {

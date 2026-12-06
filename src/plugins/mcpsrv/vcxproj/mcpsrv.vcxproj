@@ -1,0 +1,320 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>16.0</VCProjectVersion>
+    <ProjectGuid>{235C0C74-DA0F-4033-9FE3-534E369C4DCC}</ProjectGuid>
+    <RootNamespace>mcpsrv</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props">
+  </Import>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props">
+  </Import>
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\x86.props">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\plugin_base.props">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\plugin_release.props">
+    </Import>
+    <Import Project="mcpsrv.props">
+    </Import>
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\x86.props">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\plugin_base.props">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\plugin_debug.props">
+    </Import>
+    <Import Project="mcpsrv.props">
+    </Import>
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\x64.props">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\plugin_base.props">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\plugin_release.props">
+    </Import>
+    <Import Project="mcpsrv.props">
+    </Import>
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\x64.props">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\plugin_base.props">
+    </Import>
+    <Import Project="..\..\shared\vcxproj\plugin_debug.props">
+    </Import>
+    <Import Project="mcpsrv.props">
+    </Import>
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros">
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\..\shared\auxtools.cpp">
+    </ClCompile>
+    <ClCompile Include="..\..\shared\dbg.cpp">
+    </ClCompile>
+    <ClCompile Include="..\..\shared\mhandles.cpp">
+    </ClCompile>
+    <ClCompile Include="..\..\shared\winliblt.cpp">
+      <!-- WinLib (CDialog/CTransferInfo) backs the Configuration dialog; shared TU
+           that uses the plug-in PCH like auxtools.cpp. -->
+    </ClCompile>
+    <ClCompile Include="..\bridge\ftp_automation_resolver.cpp">
+      <!-- Host-independent resolver (mcp-spec.md C.4.1): no precomp.h so the same
+           source also compiles into the T0.4 proof harness. -->
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\bridge\ftpops_bridge.cpp">
+      <!-- IFtpOps adapter over IFTPAutomation (mcp-spec.md T3.2). SDK-free like
+           the resolver, so the same source compiles into the T3.2 probe
+           (tools/mcp_ftpops_bridge_probe.cpp); no plug-in PCH. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\dlg_config.cpp">
+      <!-- Host-only WinLib CDialog; uses the plug-in PCH (precomp.h) like menu.cpp. -->
+    </ClCompile>
+    <ClCompile Include="..\dlg_status.cpp">
+      <!-- Host-only WinLib CDialog on its own UI thread (T4.5); plug-in PCH. -->
+    </ClCompile>
+    <ClCompile Include="..\mcpsrv.cpp">
+    </ClCompile>
+    <ClCompile Include="..\menu.cpp">
+    </ClCompile>
+    <ClCompile Include="..\server\listener.cpp">
+    </ClCompile>
+    <ClCompile Include="..\server\main_thread_marshaller.cpp">
+      <!-- Host half of the FTP main-thread hop (mcp-spec.md T4.2 / C.4): a
+           message-only window to which an owned, reference-counted job is POSTed and
+           then awaited on a completion event (PR #67 C4: lifetime-safe, so a timed-out
+           caller can never free a job the window procedure still runs). Host-only
+           Win32 glue (never in a probe), so it uses the plug-in PCH like listener.cpp. -->
+    </ClCompile>
+    <ClCompile Include="..\server\security.cpp">
+    </ClCompile>
+    <ClCompile Include="..\server\fileops_win.cpp">
+      <!-- Win32 IFileOps backend (mcp-spec.md T2.1). SDK-free (only <windows.h>
+           plus the engine headers), so the same source compiles into the T2.1
+           probe (tools/mcp_fileops_probe.cpp). Build it without the plug-in PCH,
+           like the engine units and the FTP resolver, so the include set is
+           identical in both builds. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\server\http_server.cpp">
+      <!-- MCP-over-HTTP endpoint (mcp-spec.md T4 / C.3.1). SDK-free (standard
+           library + engine headers only; sockets stay behind IByteChannel), so
+           the same source compiles into the T4 probe (tools/mcp_http_server_probe.cpp).
+           No plug-in PCH, like the engine units. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\server\socket_channel.cpp">
+      <!-- Loopback-socket backing for IByteChannel (mcp-spec.md T4 / C.6.1). The
+           one Winsock-aware TU above the engine; SDK-free (only <winsock2.h> plus
+           the engine/server headers), so the same source compiles into the
+           over-the-wire probe (tools/mcp_http_socket_probe.cpp). No plug-in PCH. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\server\audit.cpp">
+      <!-- Rotating append-only audit log (mcp-spec.md T4.4 / C.6.4). SDK-free (only
+           <windows.h> plus the engine headers), so the same source compiles into
+           the T4.4 probe (tools/mcp_audit_probe.cpp). No plug-in PCH. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <!-- Host-independent engine (mcp-spec.md C.2.3). These translation units must
+         NOT use the plug-in PCH (they include no precomp.h / SDK / WinLib headers,
+         mcp-spec.md T0.2), so every configuration compiles them with
+         PrecompiledHeader=NotUsing. They still build into mcpsrv.spl (with /J),
+         proving the engine is char-signedness-agnostic in the real plug-in build. -->
+    <ClCompile Include="..\engine\jsonrpc.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\engine\mcp_session.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\engine\tools.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\engine\path_kind.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\engine\progress.cpp">
+      <!-- Progress notifications + cooperative cancellation (mcp-spec.md T2.2).
+           Engine unit: no plug-in PCH, builds into mcpsrv.spl with /J. -->
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\precomp.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\..\shared\auxtools.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\dbg.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\mhandles.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\winliblt.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\spl_base.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\spl_com.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\spl_gen.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\spl_gui.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\spl_menu.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\spl_thum.h">
+    </ClInclude>
+    <ClInclude Include="..\..\shared\spl_vers.h">
+    </ClInclude>
+    <ClInclude Include="..\mcpsrv.h">
+    </ClInclude>
+    <ClInclude Include="..\dlg_config.h">
+    </ClInclude>
+    <ClInclude Include="..\dlg_status.h">
+    </ClInclude>
+    <ClInclude Include="..\bridge\ftp_automation_resolver.h">
+    </ClInclude>
+    <ClInclude Include="..\bridge\ftpops_bridge.h">
+    </ClInclude>
+    <ClInclude Include="..\..\ftp\ftpautomation.h">
+    </ClInclude>
+    <ClInclude Include="..\server\listener.h">
+    </ClInclude>
+    <ClInclude Include="..\server\main_thread_marshaller.h">
+    </ClInclude>
+    <ClInclude Include="..\server\security.h">
+    </ClInclude>
+    <ClInclude Include="..\server\fileops_win.h">
+    </ClInclude>
+    <ClInclude Include="..\server\http_server.h">
+    </ClInclude>
+    <ClInclude Include="..\server\socket_channel.h">
+    </ClInclude>
+    <ClInclude Include="..\server\audit.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_engine.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_model.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\jsonrpc.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\mcp_session.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\tools.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\path_kind.h">
+    </ClInclude>
+    <ClInclude Include="..\engine\progress.h">
+    </ClInclude>
+    <ClInclude Include="..\precomp.h">
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\mcpsrv.def">
+    </None>
+    <None Include="..\mcpsrv.rc2">
+    </None>
+    <None Include="..\mcpsrv.rh">
+    </None>
+    <None Include="..\mcpsrv.rh2">
+    </None>
+    <None Include="..\lang\lang.rh">
+    </None>
+    <None Include="..\versinfo.rh2">
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="..\mcpsrv.rc">
+    </ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="lang_mcpsrv.vcxproj">
+      <Project>{8cba9fdd-c3af-4126-bfce-4751b634b4e7}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets">
+  </Import>
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

@@ -2271,6 +2271,19 @@ enum COperationState
 
 #define SMPLCMD_APPROXBYTESIZE 1000 // approximate size of processing a single item in bytes for measuring the speed of Delete and ChangeAttrs operations
 
+// Headless directory-listing sink (v3 FTP automation, mcp-spec.md C.4.3). When a
+// callback of this type is set on an operation, the explore-dir parse reports
+// every direct child through it and enqueues NO transfer/delete work, so the
+// operation lists one directory and then completes. This reuses the engine's
+// whole connect/login/CWD/LIST/parse pipeline for a UI-less List without a
+// dedicated operation type. 'size' is the byte size or -1 when unknown (a
+// directory, or a server that omitted it); 'modifiedUnixTime' is seconds since
+// the Unix epoch in UTC, or 0 when the server gave no usable timestamp. Invoked
+// on a worker/socket thread, so the target must be thread-safe and not re-enter
+// the operation.
+typedef void (*FTPAutoListEntryProc)(void* ctx, const char* nameUtf8, BOOL isDir,
+                                     __int64 size, __int64 modifiedUnixTime);
+
 // One FTP copy/move/delete/chmod operation and its worker pool and queue.
 class CFTPOperation
 {
@@ -2350,6 +2363,14 @@ protected:
     // so one permission-denied directory or one timed-out data connection does
     // not disable MLSD for the whole operation.
     BOOL MLSDDisabledForOperation;
+
+    // Non-NULL only for a headless list operation (v3 FTP automation): the
+    // explore-dir parse reports each direct child through this callback and
+    // enqueues nothing, so the operation lists one directory without
+    // transferring or deleting. Set once before the operation runs and never
+    // changed afterwards, so it is read without OperCritSect.
+    FTPAutoListEntryProc ListEntryProc;
+    void* ListEntryProcCtx;
 
     CExploredPaths ExploredPaths; // list of explored paths (paths where workers have already performed "explore-dir")
 
@@ -3073,6 +3094,25 @@ public:
     // back to LIST once, rather than probing MLSD in every directory.
     void DisableMLSDForOperation();
 
+    // Turns this operation into a headless single-directory listing (v3 FTP
+    // automation): the explore-dir parse reports each direct child through
+    // 'proc' and enqueues no work, so the operation lists one directory and
+    // completes. Must be set before the operation runs; 'proc'==NULL (the
+    // default) leaves a normal transfer/delete/chmod operation unchanged.
+    void SetListEntryProc(FTPAutoListEntryProc proc, void* ctx)
+    {
+        ListEntryProc = proc;
+        ListEntryProcCtx = ctx;
+    }
+    // Returns the headless-list callback (NULL for a normal operation); writes
+    // its context to '*ctx' when 'ctx' is not NULL.
+    FTPAutoListEntryProc GetListEntryProc(void** ctx)
+    {
+        if (ctx != NULL)
+            *ctx = ListEntryProcCtx;
+        return ListEntryProc;
+    }
+
     // Writes the operation's measurement document, including the queue bounds
     // that explain its scheduling behaviour. Safe to call more than once.
     void ReportMetrics();
@@ -3168,6 +3208,20 @@ public:
 
     BOOL ActivateOperationDlg(int operUID, BOOL& success, HWND dropTargetWnd);
     BOOL CloseOperationDlg(int operUID, HANDLE* dlgThread);
+
+    // Stops and removes operation 'operUID' with NO user interface, for the
+    // headless automation path (ftpautomation_ops.cpp, mcp-spec.md C.4.3). It
+    // performs the same worker shutdown as StopWorkers() -- InformWorkersAboutStop
+    // + close data connections, wait until CanCloseWorkers, DeleteWorkers +
+    // DeleteSocket, then DeleteOperation -- but driven by polling instead of a
+    // wait window, with no ESC handling and no parent-window enable/focus juggling.
+    // It lives here (not in the automation TU) because it needs OpListCritSect and
+    // the Operations array, which are private to this class. 'forceImmediately'
+    // starts the forced close at once (for cancel/abort); otherwise a graceful
+    // stop is attempted first and escalated to force only if it does not drain
+    // within a few seconds. Safe to call from a background thread, and a no-op
+    // beyond DeleteOperation when the operation has no workers.
+    void StopWorkersHeadlessAndDelete(int operUID, BOOL forceImmediately);
 
 protected:
     // waits for some worker's socket to close (additionally: monitors ESC, has a timeout, and contains

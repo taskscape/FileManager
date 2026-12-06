@@ -1,0 +1,112 @@
+//****************************************************************************
+//
+// Copyright (c) 2026 Taskscape Ltd
+//
+// This is a part of the File Manager SDK library.
+//
+//****************************************************************************
+
+//
+// lang.rc2 - resources Microsoft Visual C++ does not edit directly
+//
+
+#ifdef APSTUDIO_INVOKED
+#error this file is not editable by Microsoft Visual C++
+#endif //APSTUDIO_INVOKED
+
+/////////////////////////////////////////////////////////////////////////////
+// Add manually edited resources here...
+
+#include "..\versinfo.rh2"
+#include "versinfo.rc2"
+
+STRINGTABLE
+{
+ IDS_PLUGINNAME,             "MCP Server"
+ IDS_ABOUT,                  "About Plugin"
+ IDS_PLUGIN_DESCRIPTION,     "Exposes File Manager file and FTP operations to Model Context Protocol clients over a loopback connection."
+ IDS_PLUGIN_HOME,            "www.taskscape.com"
+ IDS_MENU_START,             "&Start Server"
+ IDS_MENU_STOP,              "S&top Server"
+ IDS_MENU_STATUS,            "Server &Status..."
+ IDS_MENU_COPYTOKEN,         "&Copy Token"
+ IDS_MENU_CONFIG,            "C&onfiguration..."
+ IDS_NOT_IMPLEMENTED,        "This feature is not implemented yet in this build."
+ IDS_SERVER_STARTED,         "MCP server started.\n\nEndpoint:\t%s\nSession token:\t%s\n\nThe session token changes on every start and is required by MCP clients."
+ IDS_SERVER_START_FAILED,    "Could not start the MCP server.\n\n%s"
+ IDS_SERVER_ALREADY_RUNNING, "The MCP server is already running.\n\nEndpoint:\t%s"
+ IDS_SERVER_STOPPED,         "MCP server stopped."
+ IDS_SERVER_NOT_RUNNING,     "The MCP server is not running."
+ IDS_STATUS_RUNNING,         "MCP server: RUNNING\n\nEndpoint:\t%s\nSession token:\t%s\nAccepted connections:\t%u"
+ IDS_STATUS_STOPPED,         "MCP server: STOPPED\n\nUse Start Server to mint a session token and begin listening on 127.0.0.1."
+ IDS_CFG_PORT_RANGE,         "Enter a fixed port between 1 and 65535."
+ IDS_CFG_ROOT_NOT_DIR,       "This is not an existing folder:\n\n%s"
+ IDS_CFG_BROWSE_ROOT_TITLE,  "Add allowed root"
+ IDS_CFG_BROWSE_ROOT_TEXT,   "MCP clients will be allowed to access files under the folder you choose."
+ IDS_CFG_AUDIT_TITLE,        "Audit log file"
+ IDS_CFG_MAXKB_RANGE,        "Enter an audit-log size limit in KB (0 disables rotation)."
+ IDS_STATUS_STATE_RUNNING,   "Running"
+ IDS_STATUS_STATE_STOPPED,   "Stopped"
+ IDS_STATUS_CONN_FMT,        "Accepted connections: %u"
+ IDS_STATUS_AUDIT_NONE,      "(no audit activity recorded yet)"
+ IDS_UNLOAD_BUSY,            "The MCP server is serving a request right now. Stop the server or wait for the operation to finish, then unload the plugin again."
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Dialogs
+//
+// Hand-edited dialog templates (MS Visual C++ does not edit this file). Control
+// labels are localized here; shared ids come from mcpsrv.rh2.
+
+IDD_MCP_CONFIG DIALOGEX 0, 0, 276, 286
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "MCP Server Configuration"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        " Server ",IDC_STATIC_1,7,7,262,56
+    CONTROL         "A&utomatic port (recommended)",IDC_MCP_PORT_EPHEMERAL,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,14,18,240,10
+    CONTROL         "&Fixed port:",IDC_MCP_PORT_FIXED,"Button",BS_AUTORADIOBUTTON,14,31,58,10
+    EDITTEXT        IDC_MCP_PORT,76,30,46,12,ES_AUTOHSCROLL | ES_NUMBER
+    CONTROL         "&Start the server when File Manager loads",IDC_MCP_AUTOSTART,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,45,245,10
+    GROUPBOX        " Allowed disk roots ",IDC_STATIC_2,7,67,262,100
+    LTEXT           "Disk operations are confined to these folders. With none listed, every disk operation is denied (fail-closed).",IDC_STATIC_3,14,78,248,18
+    LISTBOX         IDC_MCP_ROOTS,14,98,186,46,LBS_NOINTEGRALHEIGHT | LBS_USETABSTOPS | WS_VSCROLL | WS_TABSTOP | WS_BORDER
+    PUSHBUTTON      "A&dd...",IDC_MCP_ROOT_ADD,206,98,56,14
+    PUSHBUTTON      "&Remove",IDC_MCP_ROOT_REMOVE,206,116,56,14
+    CONTROL         "Allow r&eads outside these roots (writes stay confined)",IDC_MCP_READBEYOND,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,150,248,12
+    GROUPBOX        " Operations ",IDC_STATIC_4,7,171,262,38
+    CONTROL         "Default to &overwrite when a tool call omits the overwrite flag",IDC_MCP_DEFAULTOVERWRITE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,182,248,10
+    LTEXT           "Delete, overwrite and recursion are always explicitly guarded regardless of this setting.",IDC_STATIC_5,14,194,248,10
+    GROUPBOX        " Audit log ",IDC_STATIC_6,7,213,262,46
+    LTEXT           "&Log file:",IDC_STATIC_7,14,225,34,9
+    EDITTEXT        IDC_MCP_AUDITPATH,50,223,164,12,ES_AUTOHSCROLL
+    PUSHBUTTON      "&Browse...",IDC_MCP_AUDITBROWSE,218,222,44,14
+    LTEXT           "Ma&x log size (KB, 0 = no rotation):",IDC_STATIC_8,14,242,150,9
+    EDITTEXT        IDC_MCP_AUDITMAXKB,168,240,48,12,ES_AUTOHSCROLL | ES_NUMBER
+    DEFPUSHBUTTON   "OK",IDOK,110,266,50,14,WS_GROUP
+    PUSHBUTTON      "Cancel",IDCANCEL,164,266,50,14
+    PUSHBUTTON      "Help",IDHELP,218,266,50,14
+END
+
+IDD_MCP_STATUS DIALOGEX 0, 0, 260, 232
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "MCP Server Status"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        " Server ",IDC_STATIC_1,7,7,246,109
+    LTEXT           "Status:",IDC_STATIC_2,14,20,42,9
+    LTEXT           "Stopped",IDC_MCP_ST_STATE,60,20,186,9
+    LTEXT           "Endpoint:",IDC_STATIC_3,14,37,42,9
+    EDITTEXT        IDC_MCP_ST_ENDPOINT,60,35,128,12,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "C&opy",IDC_MCP_ST_ENDPOINT_COPY,194,34,52,14
+    LTEXT           "Token:",IDC_STATIC_4,14,55,42,9
+    EDITTEXT        IDC_MCP_ST_TOKEN,60,53,128,12,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "Cop&y",IDC_MCP_ST_TOKEN_COPY,194,52,52,14
+    CONTROL         "&Reveal token",IDC_MCP_ST_TOKEN_REVEAL,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,60,69,120,10
+    LTEXT           "Accepted connections: 0",IDC_MCP_ST_CONN,14,85,232,9
+    PUSHBUTTON      "&Start",IDC_MCP_ST_START,14,98,70,14
+    PUSHBUTTON      "S&top",IDC_MCP_ST_STOP,90,98,70,14
+    GROUPBOX        " Audit log ",IDC_STATIC_5,7,120,246,86
+    EDITTEXT        IDC_MCP_ST_AUDIT,14,131,232,68,ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    DEFPUSHBUTTON   "Close",IDCANCEL,203,211,50,14,WS_GROUP
+END
