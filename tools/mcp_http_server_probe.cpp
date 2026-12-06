@@ -22,13 +22,17 @@
 // tools/test-mcp-engine.ps1; here the doubles only need to let a dispatch
 // complete so the transport behaviour around it can be observed.
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <stdio.h>
 #include <string>
 #include <map>
+#include <thread>
 
 #include "server/http_server.h"
 #include "engine/jsonrpc.h"
+#include "engine/path_kind.h" // mcp::ParseRootAllowlist for the C11 concurrent-cancel test
 
 namespace
 {
@@ -109,8 +113,50 @@ public:
 class AuditDouble : public mcp::IMcpAudit
 {
 public:
-    int Count = 0;
+    // atomic so the C11 concurrent-cancel test (two connection threads on one
+    // server) records without a data race.
+    std::atomic<int> Count{0};
     void Record(const mcp::AuditEntry&) override { ++Count; }
+};
+
+// FileOps double whose Copy BLOCKS, polling StopRequested until it is cancelled or a
+// safety timeout elapses -- it stands in for a long operation so the C11 test can
+// race a cancel against it. All other methods complete trivially.
+class BlockingCopyFileOps : public mcp::IFileOps
+{
+public:
+    std::atomic<bool> entered{false}; // set once Copy is actually running
+    std::atomic<bool> sawStop{false}; // set iff Copy observed the cancel
+
+    mcp::ListResult List(const mcp::PathSpec&) override { mcp::ListResult r; r.ok = true; return r; }
+    mcp::StatResult Stat(const mcp::PathSpec&) override { mcp::StatResult r; r.ok = true; r.exists = false; return r; }
+    mcp::OpResult Copy(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&,
+                       mcp::IMcpProgress& progress) override
+    {
+        entered.store(true);
+        // Up to ~5 s; the cancel lands within a few ms when it is not blocked on Busy.
+        for (int i = 0; i < 5000; ++i)
+        {
+            if (progress.StopRequested())
+            {
+                sawStop.store(true);
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        mcp::OpResult r;
+        if (sawStop.load())
+        {
+            r.ok = false;
+            r.errorCode = "cancelled";
+        }
+        else
+            r.ok = true;
+        return r;
+    }
+    mcp::OpResult Move(const mcp::PathSpec&, const mcp::PathSpec&, const mcp::OpFlags&, mcp::IMcpProgress&) override { mcp::OpResult r; r.ok = true; return r; }
+    mcp::OpResult Delete(const mcp::PathSpec&, const mcp::OpFlags&, mcp::IMcpProgress&) override { mcp::OpResult r; r.ok = true; return r; }
+    mcp::OpResult MakeDir(const mcp::PathSpec&) override { mcp::OpResult r; r.ok = true; return r; }
 };
 
 // ---- HTTP request/response helpers for the probe. ----
@@ -310,6 +356,53 @@ int main()
         HttpResp r2 = Run(server, MakePost(kToken, sessionId,
                                            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\"}"));
         Check(r2.code == 404, "a deleted session id -> HTTP 404");
+    }
+
+    // --- C11: a cancel on a second connection reaches a running operation without
+    //     waiting on the per-session Busy lock. One server, one session; thread A
+    //     runs a long fs_copy (holding Busy inside Dispatch), and while it runs this
+    //     thread POSTs notifications/cancelled on its own connection. If the cancel
+    //     were serialized behind Busy it could not be delivered until the copy had
+    //     already finished, so the copy would never observe the stop. ---
+    {
+        BlockingCopyFileOps blockOps;
+        AuditDouble blockAudit;
+        // Allow a disk root so fs_copy passes confinement and reaches the backend.
+        mcp::RootAllowlist blockPolicy = mcp::ParseRootAllowlist("C:\\probe", false);
+        mcp::McpEngineContext bctx;
+        bctx.fileOps = &blockOps;
+        bctx.ftpOps = &ftpOps;
+        bctx.audit = &blockAudit;
+        bctx.policy = &blockPolicy;
+        mcp::CMcpHttpServer bserver(kToken, bctx);
+
+        HttpResp ir = Run(bserver, MakePost(kToken, "", kInit));
+        const std::string sid = ir.headers["mcp-session-id"];
+        Run(bserver, MakePost(kToken, sid, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"));
+
+        const std::string copyCall =
+            "{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{"
+            "\"name\":\"fs_copy\",\"arguments\":{\"source\":\"C:\\\\probe\\\\a.txt\","
+            "\"target\":\"C:\\\\probe\\\\b.txt\"}}}";
+        HttpResp copyResp;
+        std::thread worker([&]() { copyResp = Run(bserver, MakePost(kToken, sid, copyCall)); });
+
+        // Wait until the op is actually running (bounded), so the cancel truly races it.
+        for (int i = 0; i < 5000 && !blockOps.entered.load(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        Check(blockOps.entered.load(), "the blocking fs_copy entered the backend and holds Busy");
+
+        const std::string cancel =
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":77}}";
+        HttpResp cancelResp = Run(bserver, MakePost(kToken, sid, cancel));
+        Check(cancelResp.code == 202,
+              "the cancel is accepted (202) while the op runs -- not queued behind Busy");
+
+        worker.join();
+        Check(blockOps.sawStop.load(),
+              "the running op observed the cancel (reached the registry without waiting on Busy) -- C11");
+        Check(Contains(copyResp.body, "cancel"),
+              "the cancelled fs_copy returns a cancelled result");
     }
 
     printf("\n%s (%d failed check(s))\n", g_failures == 0 ? "PROBE PASSED" : "PROBE FAILED", g_failures);

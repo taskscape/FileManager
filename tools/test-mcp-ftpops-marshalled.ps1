@@ -4,22 +4,25 @@ param(
     [string]$Architecture = 'x64'
 )
 
-# MCP main-thread marshalling IFtpOps test (mcp-spec.md task T4.2 / C.4). Builds
-# mcpsrv's real decorator (src/plugins/mcpsrv/bridge/ftpops_marshalled.cpp) and the
-# probe, using ONLY the mcpsrv and engine include roots -- no plug-in, host, or SDK
-# libraries -- then runs the probe, which drives CMarshalledFtpOps against a fake
-# inner IFtpOps and an injected runner (forwarding, exactly-once hop, and the
-# ftpUnavailable fallback when the hop fails). Like the engine probe, the decorator
-# is compiled twice per architecture: once with default char signedness and once
-# with /J (char unsigned, the way mcpsrv.spl actually builds), so any accidental
-# dependence on char signedness fails here rather than only inside the plug-in.
-# Kept in parity with scripts/runtests.ps1 and the PR build workflow (AGENTS.md).
+# MCP FTP bridge main-thread marshalling test (mcp-spec.md task T4.2 / C.4; PR #67
+# C8). Builds mcpsrv's real bridge adapter (src/plugins/mcpsrv/bridge/ftpops_bridge.cpp)
+# with the resolver it depends on and the probe, using ONLY the mcpsrv and plugins
+# include roots -- no plug-in, host, or SDK libraries and no ftp.spl -- then runs
+# the probe, which drives CFtpOpsBridge with an injected counting runner to prove
+# the ABI-required threading split: OpenSession/CloseSession and bookmark
+# enumeration HOP to the config-owning thread, the blocking transfer does NOT, and a
+# runner that cannot reach the owning thread yields "ftpUnavailable" without touching
+# the ABI. Like the engine probe, the bridge and resolver are compiled twice per
+# architecture: once with default char signedness and once with /J (char unsigned,
+# the way mcpsrv.spl actually builds), so any accidental dependence on char
+# signedness fails here rather than only inside the plug-in. Kept in parity with
+# scripts/runtests.ps1 and the PR build workflow (AGENTS.md).
 
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-$mcpsrvDir = Join-Path $repositoryRoot 'src\plugins\mcpsrv'
-$engineDir = Join-Path $mcpsrvDir 'engine'
-$bridgeDir = Join-Path $mcpsrvDir 'bridge'
+$mcpsrvIncludeDir = Join-Path $repositoryRoot 'src\plugins\mcpsrv'
+$pluginsIncludeDir = Join-Path $repositoryRoot 'src\plugins'
+$bridgeDir = Join-Path $mcpsrvIncludeDir 'bridge'
 $probeSource = Join-Path $PSScriptRoot 'mcp_ftpops_marshalled_probe.cpp'
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -57,10 +60,11 @@ $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ('OpenSalamand
 New-Item -ItemType Directory -Path $temporaryDirectory | Out-Null
 
 try {
-    # The real decorator only; the inner IFtpOps and the runner are doubles in the
-    # probe. No SDK, no ftp.spl, no host.
+    # The real bridge adapter plus the resolver it calls; the IFTPAutomation and the
+    # runner are doubles in the probe. No SDK, no ftp.spl, no host.
     $sourceFiles = @(
-        (Join-Path $bridgeDir 'ftpops_marshalled.cpp')
+        (Join-Path $bridgeDir 'ftpops_bridge.cpp'),
+        (Join-Path $bridgeDir 'ftp_automation_resolver.cpp')
     ) | ForEach-Object { '"' + $_ + '"' }
 
     # The second pass adds /J (char unsigned) to match the plug-in build.
@@ -73,9 +77,9 @@ try {
         $probeExecutable = Join-Path $temporaryDirectory ('mcp_ftpops_marshalled_probe_' + $Architecture + '_' + ([Guid]::NewGuid().ToString('N')) + '.exe')
         $compilerCommand = (
             (Get-VisualStudioCleanEnvironmentPreamble) + ' && call "' + $vsDevCmd + '" -arch=' + $Architecture + ' -host_arch=x64 && cd /d "' + $temporaryDirectory + '" && ' +
-            # Only the mcpsrv / engine include roots: no plug-in, host, or SDK libraries.
-            'cl /nologo /std:c++latest /EHsc /W4 /WX /sdl /guard:cf /utf-8 /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 /D_CRT_SECURE_NO_WARNINGS' + $pass.Flags + ' ' +
-            '/I"' + $mcpsrvDir + '" /I"' + $engineDir + '" ' +
+            # Only /I <mcpsrv> /I <plugins>: no plug-in/host/SDK libraries, no ftp.spl.
+            'cl /nologo /std:c++latest /EHsc /W4 /WX /sdl /guard:cf /utf-8 /DWIN32 /D_WINDOWS /DWINVER=0x0A00 /D_WIN32_WINNT=0x0A00 /D_CRT_SECURE_NO_WARNINGS' + $pass.Flags + ' ' +
+            '/I"' + $mcpsrvIncludeDir + '" /I"' + $pluginsIncludeDir + '" ' +
             '/Fe"' + $probeExecutable + '" "' + $probeSource + '" ' + ($sourceFiles -join ' ')
         )
 

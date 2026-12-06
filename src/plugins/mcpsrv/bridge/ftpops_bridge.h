@@ -22,28 +22,49 @@
 // this boundary: the ABI addresses a session by an opaque int and decrypts
 // internally, wiping the plaintext on close (C.4.2, D-05).
 //
-// Threading: bookmark enumeration reads the FTP plug-in's live config, which is
-// main-thread-owned, so the host marshals ListBookmarks onto the config-owning
-// thread (T4.2). This adapter adds no locking of its own.
+// Threading (ftpautomation.h THREADING / mcp-spec.md C.4, T4.2): the ABI splits by
+// method. Bookmark enumeration and OpenSession/CloseSession read the FTP plug-in's
+// live config and MUST run on the config-owning (main) thread; they do no network
+// I/O. List/Download/Upload/Delete/MakeDir drive the plug-in's socket threads and
+// BLOCK, so they must run on a background thread, never the main one, or the UI
+// freezes. This bridge enforces that split itself: it marshals only the config-
+// affine steps through an injected runner (the host's main-thread hop) and runs the
+// blocking operation on the calling (worker) thread between those hops (PR #67 C8).
+// With no runner injected it runs everything inline, which is how the T3.2 probe
+// and unit tests drive it. This adapter adds no locking of its own.
 //
-// SDK-free on purpose (only <windows.h> via the resolver plus the
-// host-independent engine headers) and built with PrecompiledHeader=NotUsing,
-// like the resolver and the engine units, so the exact same source also compiles
-// into the T3.2 probe (tools/mcp_ftpops_bridge_probe.cpp) against a fake
-// IFTPAutomation with no ftp.spl present. Do not add precomp.h or SDK includes.
+// SDK-free on purpose (only <windows.h> via the resolver, plus <functional> and the
+// host-independent engine headers) and built with PrecompiledHeader=NotUsing, like
+// the resolver and the engine units, so the exact same source also compiles into
+// the T3.2 probe (tools/mcp_ftpops_bridge_probe.cpp) against a fake IFTPAutomation
+// with no ftp.spl present. Do not add precomp.h or SDK includes.
 //
 //****************************************************************************
 
 #pragma once
 
+#include <functional> // McpMainThreadRunner (the injected config-owning-thread hop)
+
 #include "bridge/ftp_automation_resolver.h" // ResolveFtpAutomation, IFTPAutomation
 #include "engine/mcp_engine.h"              // mcp::IFtpOps, mcp::IMcpProgress
 #include "engine/mcp_model.h"               // mcp::BookmarkList, OpResult, PathSpec, ...
 
+// Runs one unit of work on the FTP plug-in's config-owning (main) thread and
+// returns true when it ran there, false when it could not (for example during
+// shutdown, when the owning thread is no longer pumping). The host injects a hop
+// backed by a message-only window (CMainThreadMarshaller); a test leaves it empty,
+// which runs the work inline on the calling thread. Formerly consumed by the
+// separate CMarshalledFtpOps decorator, now owned by the bridge so marshalling can
+// happen at the per-call granularity the ABI requires (PR #67 C8).
+using McpMainThreadRunner = std::function<bool(const std::function<void()>&)>;
+
 class CFtpOpsBridge : public mcp::IFtpOps
 {
 public:
-    CFtpOpsBridge() = default;
+    // 'runner' performs the config-owning-thread hop; an empty runner (the default,
+    // used by the probe/unit tests) runs the hopped steps inline on the calling
+    // thread. It must stay callable for this bridge's lifetime.
+    explicit CFtpOpsBridge(McpMainThreadRunner runner = McpMainThreadRunner());
     ~CFtpOpsBridge() override = default;
 
     mcp::BookmarkList ListBookmarks() override;
@@ -66,4 +87,13 @@ protected:
     // older ftp.spl that only speaks v1 is treated as "unavailable" for this
     // adapter. A test overrides this to return a fake IFTPAutomation.
     virtual CFtpAutomationResolution Resolve();
+
+private:
+    // Run 'fn' on the config-owning (main) thread through the injected runner, or
+    // inline when no runner was injected. Returns false only when the runner reports
+    // it could not reach that thread (shutdown); callers then yield "ftpUnavailable"
+    // rather than touch FTP state off the owning thread (PR #67 C8 / T4.2).
+    bool HopToMain(const std::function<void()>& fn) const;
+
+    McpMainThreadRunner runner_; // empty => run hopped steps inline (probe/unit test)
 };

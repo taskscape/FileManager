@@ -36,6 +36,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -75,8 +76,18 @@ public:
 
     // Serve exactly one HTTP request on 'channel' and write exactly one HTTP
     // response, then return (the caller closes the connection: Connection: close).
-    // Never throws.
+    // Never throws. Safe to call from several connection workers at once (PR #67
+    // C11): the session map and each session's dispatch are guarded, and a
+    // `notifications/cancelled` frame is routed WITHOUT the per-session dispatch
+    // lock so it can reach a long operation running on another connection.
     void HandleConnection(IByteChannel& channel);
+
+    // Ask every in-flight and future operation to stop cooperatively (the listener
+    // calls this as it begins shutdown, before it joins the connection workers): a
+    // running tool call observes it through its transport and unwinds, so a long FTP
+    // transfer cannot hold teardown hostage (PR #67 C11 / T4.6). Thread-safe;
+    // one-way (there is no resume -- the server is torn down and rebuilt on restart).
+    void RequestStop() { Stopping.store(true); }
 
     // Transport limits (mcp-spec.md C.3.1): bound the request so a hostile or
     // buggy local client cannot make the server over-allocate. The body cap also
@@ -105,6 +116,11 @@ private:
 
     std::string Token;
     McpEngineContext Context;
+
+    // Set by RequestStop at shutdown; read by each connection's transport so a
+    // running operation aborts cooperatively (PR #67 C11 / T4.6). atomic because the
+    // listener's main thread sets it while operation workers read it.
+    std::atomic<bool> Stopping{false};
 
     std::mutex SessionsMutex;
     std::map<std::string, std::shared_ptr<SessionSlot>> Sessions;

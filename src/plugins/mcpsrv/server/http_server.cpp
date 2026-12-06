@@ -226,12 +226,17 @@ void WriteResponse(IByteChannel& channel, int code, const char* reason, const ch
 
 // Collects the frames the engine emits during one Dispatch. The JSON-RPC response
 // is the single id-bearing frame; progress notifications (no id) are not streamed
-// in this increment, so they are simply dropped here.
+// in this increment, so they are simply dropped here. StopRequested reflects the
+// server-wide shutdown flag, so a long operation unwinds cooperatively when the
+// listener begins teardown (PR #67 C11 / T4.6); a client cancel reaches the same
+// operation through the session's cancellation registry, not this transport.
 class CBufferingTransport : public IMcpTransport
 {
 public:
+    explicit CBufferingTransport(const std::atomic<bool>& stopping) : Stopping(stopping) {}
+
     void Send(const std::string& frame) override { Frames.push_back(frame); }
-    bool StopRequested() override { return false; }
+    bool StopRequested() override { return Stopping.load(); }
 
     bool TakeResponse(std::string& out) const
     {
@@ -249,8 +254,31 @@ public:
     }
 
 private:
+    const std::atomic<bool>& Stopping;
     std::vector<std::string> Frames;
 };
+
+// True iff 'body' is a cancellation notification (method "notifications/cancelled"
+// or "cancelled", and no id -- a notification). The engine's cancel handler touches
+// only the session's thread-safe CancellationRegistry, so such a frame is dispatched
+// WITHOUT the per-session Busy lock; that is what lets a cancel reach a long
+// operation holding Busy on another connection instead of queuing behind it (PR #67
+// C11). A frame that does not cleanly parse as a cancellation falls through to the
+// normal, Busy-serialized path, so the classifier is deliberately strict.
+bool IsCancellationNotification(const std::string& body)
+{
+    JsonValue v;
+    std::string err;
+    if (!JsonParse(body, v, err) || !v.IsObject())
+        return false;
+    if (v.Has("id")) // a cancellation is a notification: it carries no id
+        return false;
+    const JsonValue* method = v.Find("method");
+    if (method == nullptr || !method->IsString())
+        return false;
+    const std::string& m = method->AsString();
+    return m == "notifications/cancelled" || m == "cancelled";
+}
 
 } // namespace
 
@@ -393,9 +421,20 @@ void CMcpHttpServer::HandleConnection(IByteChannel& channel)
 
     // Hand the raw body to the engine. All JSON parsing, batch rejection, lifecycle
     // gating, tool dispatch, and confinement happen there; tool-level failures come
-    // back as ordinary results (isError:true) in the response frame. Serialize
-    // dispatch on this session (a single MCP session is logically single-threaded).
-    CBufferingTransport transport;
+    // back as ordinary results (isError:true) in the response frame.
+    //
+    // Serialize dispatch on this session (a single MCP session is logically
+    // single-threaded) EXCEPT a cancellation notification, which is dispatched
+    // without Busy so it can reach a long operation that is holding Busy on another
+    // connection. The engine's cancel path touches only the thread-safe
+    // CancellationRegistry, so concurrent cancel + operation dispatch on one session
+    // is safe by design (PR #67 C11; progress.h T2.2).
+    CBufferingTransport transport(Stopping);
+    if (IsCancellationNotification(body))
+    {
+        slot->Session.Dispatch(body, transport);
+    }
+    else
     {
         std::lock_guard<std::mutex> lock(slot->Busy);
         slot->Session.Dispatch(body, transport);

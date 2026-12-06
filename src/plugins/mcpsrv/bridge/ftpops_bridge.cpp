@@ -17,14 +17,33 @@
 #include "bridge/ftpops_bridge.h"
 
 #include <cstdio> // std::snprintf for the ISO-8601 listing-time formatter
+#include <memory> // std::shared_ptr: a marshalled job co-owns its own output (PR #67 C4)
 #include <vector>
+
+CFtpOpsBridge::CFtpOpsBridge(McpMainThreadRunner runner) : runner_(std::move(runner)) {}
 
 // Real resolution: ask for the contract we were built for and step down no
 // further than v2 (the first version with enumeration). A test overrides this,
-// so the live ftp.spl path runs only inside the plug-in.
+// so the live ftp.spl path runs only inside the plug-in. Resolution itself
+// (GetModuleHandle/GetProcAddress + GetInterfaceVersion, which must not require
+// plug-in init) is thread-safe and carries no config, so it runs on the calling
+// thread; only the calls that read live config are hopped (ftpautomation.h).
 CFtpAutomationResolution CFtpOpsBridge::Resolve()
 {
     return ResolveFtpAutomation(FTP_AUTOMATION_VERSION_CURRENT, FTP_AUTOMATION_VERSION_2);
+}
+
+bool CFtpOpsBridge::HopToMain(const std::function<void()>& fn) const
+{
+    // No runner injected (the T3.2 probe / a direct unit test): run inline on the
+    // calling thread. The live plug-in injects a runner that hops to the config-
+    // owning (main) thread, where FTP config may be read safely (T4.2).
+    if (!runner_)
+    {
+        fn();
+        return true;
+    }
+    return runner_(fn);
 }
 
 namespace
@@ -197,44 +216,53 @@ private:
 // the operation result directly and the op is never called. The session is an
 // opaque int the ABI issues; the bridge never sees a hostname or credential
 // (mcp-spec.md C.4.2).
-template <typename TOp>
-FtpOpStatus WithSession(IFTPAutomation* iface, mcp::BookmarkHandle handle,
-                        IFTPAutoProgress* sessionProgress, TOp&& op)
+//
+// Threading split (ftpautomation.h / PR #67 C8): OpenSession and CloseSession read
+// the plug-in's config and so are HOPPED to the config-owning thread via 'hop';
+// 'op' is the blocking transfer and runs HERE, on the calling (worker) thread, so
+// the UI never freezes. The hopped jobs own their inputs/outputs by value or shared
+// ownership (never a reference into this stack), so a hop that times out during
+// shutdown and runs late cannot touch freed memory (PR #67 C4). OpenSession is
+// passed NULL progress: it opens no connection (ftpautomation.h), and the op below
+// forwards its own progress for byte reporting and cancellation, so nothing the
+// hopped job captures outlives this call by reference.
+template <typename THop, typename TOp>
+FtpOpStatus WithSession(THop&& hop, IFTPAutomation* iface, mcp::BookmarkHandle handle, TOp&& op)
 {
-    int session = 0;
-    const FtpOpStatus opened = MapFtpResult(iface->OpenSession(handle, sessionProgress, &session));
-    if (!opened.ok)
-        return opened;
-    const FtpOpStatus status = MapFtpResult(op(session));
-    iface->CloseSession(session);
+    auto opened = std::make_shared<FtpOpStatus>(FtpOpStatus{ false, "ftpUnavailable" });
+    auto sessionId = std::make_shared<int>(0);
+    const bool openedRan = hop([iface, handle, opened, sessionId]() {
+        int session = 0;
+        *opened = MapFtpResult(iface->OpenSession(handle, NULL, &session));
+        *sessionId = session;
+    });
+    if (!openedRan)
+        return FtpOpStatus{ false, "ftpUnavailable" }; // could not reach the owning thread
+    if (!opened->ok)
+        return *opened;
+
+    const int session = *sessionId;
+    const FtpOpStatus status = MapFtpResult(op(session)); // blocking op, on THIS thread
+
+    // Always close, on the owning thread. A failed close hop (shutdown) cannot undo
+    // the operation that already ran, so the operation's own status stands.
+    hop([iface, session]() { iface->CloseSession(session); });
     return status;
 }
 
-} // namespace
-
-mcp::BookmarkList CFtpOpsBridge::ListBookmarks()
+// Enumerate the plug-in's configured bookmarks into 'out'. MUST run on the config-
+// owning thread (ftpautomation.h v2 THREADING): count first, then fill a right-sized
+// buffer, clamping to what we sized for in case the list changed between the two
+// calls (defence in depth). Factored out so the whole read happens inside one hop.
+void EnumerateBookmarks(IFTPAutomation* iface, mcp::BookmarkList& out)
 {
-    mcp::BookmarkList out;
-    CFtpAutomationResolution r = Resolve();
-    if (!r.IsAvailable())
-    {
-        // Clean "FTP unavailable" -- never a crash -- when ftp.spl is absent, too
-        // old to enumerate (no v2), or missing the export (mcp-spec.md C.4.1).
-        out.ok = false;
-        out.errorCode = "ftpUnavailable";
-        return out;
-    }
-
-    // Count-only query first, then fill a right-sized buffer. EnumBookmarks
-    // returns the TOTAL, so clamp to what we sized for in case the list changed
-    // between the two calls (defence in depth).
-    int total = r.iface->EnumBookmarks(NULL, 0);
+    int total = iface->EnumBookmarks(NULL, 0);
     if (total < 0)
         total = 0;
     if (total > 0)
     {
         std::vector<FTPBookmarkInfo> buf(static_cast<size_t>(total));
-        int filled = r.iface->EnumBookmarks(buf.data(), total);
+        int filled = iface->EnumBookmarks(buf.data(), total);
         int n = (filled < total) ? filled : total;
         if (n < 0)
             n = 0;
@@ -243,7 +271,37 @@ mcp::BookmarkList CFtpOpsBridge::ListBookmarks()
             out.items.push_back(MapBookmark(buf[static_cast<size_t>(i)]));
     }
     out.ok = true;
-    return out;
+}
+
+} // namespace
+
+mcp::BookmarkList CFtpOpsBridge::ListBookmarks()
+{
+    CFtpAutomationResolution r = Resolve();
+    if (!r.IsAvailable())
+    {
+        // Clean "FTP unavailable" -- never a crash -- when ftp.spl is absent, too
+        // old to enumerate (no v2), or missing the export (mcp-spec.md C.4.1).
+        mcp::BookmarkList out;
+        out.ok = false;
+        out.errorCode = "ftpUnavailable";
+        return out;
+    }
+
+    // Reading the live bookmark config is main-thread-affine, so run it inside a hop
+    // whose result is co-owned by the job -- a timed-out hop that runs late writes
+    // into the still-live 'result', never this stack (PR #67 C4 / T4.2).
+    IFTPAutomation* iface = r.iface;
+    auto result = std::make_shared<mcp::BookmarkList>();
+    const bool ran = HopToMain([iface, result]() { EnumerateBookmarks(iface, *result); });
+    if (!ran)
+    {
+        mcp::BookmarkList out;
+        out.ok = false;
+        out.errorCode = "ftpUnavailable"; // could not reach the config-owning thread
+        return out;
+    }
+    return *result;
 }
 
 // The six operations below drive the v3 headless vtable (mcp-spec.md C.4.3)
@@ -268,15 +326,30 @@ mcp::OpenResult CFtpOpsBridge::Open(mcp::BookmarkHandle handle)
     // In the engine-reuse model a session is credential-ready rather than holding
     // a persistent control socket (each operation self-connects), so a successful
     // open reports connected=true with no initialPath to fetch (mcp-spec.md C.4.3).
-    int session = 0;
-    const FtpOpStatus opened = MapFtpResult(r.iface->OpenSession(handle, NULL, &session));
-    if (!opened.ok)
+    // Both OpenSession and CloseSession are config-affine and do no network I/O, so
+    // the whole probe runs in one hop on the config-owning thread; its result is
+    // co-owned so a late-running timed-out hop never touches this stack (C4/C8).
+    IFTPAutomation* iface = r.iface;
+    auto opened = std::make_shared<FtpOpStatus>(FtpOpStatus{ false, "ftpUnavailable" });
+    const bool ran = HopToMain([iface, handle, opened]() {
+        int session = 0;
+        *opened = MapFtpResult(iface->OpenSession(handle, NULL, &session));
+        if (!opened->ok)
+            return;
+        iface->CloseSession(session);
+    });
+    if (!ran)
     {
         out.ok = false;
-        out.errorCode = opened.code;
+        out.errorCode = "ftpUnavailable"; // could not reach the config-owning thread
         return out;
     }
-    r.iface->CloseSession(session);
+    if (!opened->ok)
+    {
+        out.ok = false;
+        out.errorCode = opened->code;
+        return out;
+    }
     out.ok = true;
     out.connected = true;
     return out;
@@ -293,7 +366,8 @@ mcp::ListResult CFtpOpsBridge::List(mcp::BookmarkHandle handle, const std::strin
         return out;
     }
     CListSinkAdapter sink(out.entries);
-    const FtpOpStatus status = WithSession(r.iface, handle, NULL,
+    auto hop = [this](const std::function<void()>& fn) { return HopToMain(fn); };
+    const FtpOpStatus status = WithSession(hop, r.iface, handle,
         [&](int session) { return r.iface->List(session, remotePath.c_str(), &sink); });
     if (!status.ok)
     {
@@ -321,7 +395,8 @@ mcp::OpResult CFtpOpsBridge::Download(mcp::BookmarkHandle handle, const std::str
     CProgressAdapter prog(progress);
     // Prefer the \\?\-normalized long path (T1.4) when the engine supplied one.
     const std::string& localPath = local.normalized.empty() ? local.raw : local.normalized;
-    const FtpOpStatus status = WithSession(r.iface, handle, &prog,
+    auto hop = [this](const std::function<void()>& fn) { return HopToMain(fn); };
+    const FtpOpStatus status = WithSession(hop, r.iface, handle,
         [&](int session) {
             return r.iface->Download(session, remote.c_str(), localPath.c_str(),
                                      ToAbiFlags(flags), &prog);
@@ -346,7 +421,8 @@ mcp::OpResult CFtpOpsBridge::Upload(mcp::BookmarkHandle handle, const mcp::PathS
     }
     CProgressAdapter prog(progress);
     const std::string& localPath = local.normalized.empty() ? local.raw : local.normalized;
-    const FtpOpStatus status = WithSession(r.iface, handle, &prog,
+    auto hop = [this](const std::function<void()>& fn) { return HopToMain(fn); };
+    const FtpOpStatus status = WithSession(hop, r.iface, handle,
         [&](int session) {
             return r.iface->Upload(session, localPath.c_str(), remote.c_str(),
                                    ToAbiFlags(flags), &prog);
@@ -369,7 +445,8 @@ mcp::OpResult CFtpOpsBridge::Delete(mcp::BookmarkHandle handle, const std::strin
         return out;
     }
     CProgressAdapter prog(progress);
-    const FtpOpStatus status = WithSession(r.iface, handle, &prog,
+    auto hop = [this](const std::function<void()>& fn) { return HopToMain(fn); };
+    const FtpOpStatus status = WithSession(hop, r.iface, handle,
         [&](int session) { return r.iface->Delete(session, remote.c_str(), ToAbiFlags(flags), &prog); });
     out.ok = status.ok;
     if (!status.ok)
@@ -389,7 +466,8 @@ mcp::OpResult CFtpOpsBridge::MakeDir(mcp::BookmarkHandle handle, const std::stri
         out.errorCode = OperationUnavailableCode(r);
         return out;
     }
-    const FtpOpStatus status = WithSession(r.iface, handle, NULL,
+    auto hop = [this](const std::function<void()>& fn) { return HopToMain(fn); };
+    const FtpOpStatus status = WithSession(hop, r.iface, handle,
         [&](int session) { return r.iface->MakeDir(session, remote.c_str()); });
     out.ok = status.ok;
     if (!status.ok)

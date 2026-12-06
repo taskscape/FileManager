@@ -17,7 +17,7 @@
 
 #include "precomp.h"
 
-#include <functional> // the main-thread runner handed to CMarshalledFtpOps
+#include <functional> // the main-thread runner handed to the FTP bridge
 #include <string>
 #include <vector>
 
@@ -31,8 +31,7 @@
 #include "server/fileops_win.h"    // CFileOpsWin
 #include "server/audit.h"          // CMcpAuditLog
 #include "server/main_thread_marshaller.h" // CMainThreadMarshaller (the owning-thread hop)
-#include "bridge/ftpops_bridge.h"  // CFtpOpsBridge
-#include "bridge/ftpops_marshalled.h" // CMarshalledFtpOps (decorator the endpoint sees)
+#include "bridge/ftpops_bridge.h"  // CFtpOpsBridge (+ McpMainThreadRunner), the endpoint's FTP backend
 #include "engine/path_kind.h"      // mcp::ParseRootAllowlist, mcp::RootAllowlist
 
 // ws2_32.lib (sockets) and bcrypt.lib (CNG, via security.cpp) are also added to
@@ -96,8 +95,9 @@ std::string TokenPrefix(const char* token)
 CMcpServer MCPServer;
 
 CMcpServer::CMcpServer()
-    : Workers("MCPServer Listener"), WorkerThread(NULL), ListenSock(INVALID_SOCKET),
-      Running(FALSE), WsaStarted(FALSE), BoundPort(0), AcceptedCount(0), OpsInFlight(0)
+    : Workers("MCPServer Listener"), ConnWorkers("MCPServer Connections"), WorkerThread(NULL),
+      ListenSock(INVALID_SOCKET), Running(FALSE), WsaStarted(FALSE), BoundPort(0), AcceptedCount(0),
+      OpsInFlight(0)
 {
     InitializeCriticalSection(&CS);
     Token[0] = 0;
@@ -250,19 +250,19 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
     Policy = std::make_unique<mcp::RootAllowlist>(
         mcp::ParseRootAllowlist(params.Roots, params.ReadBeyondRoots));
     FileOps = std::make_unique<CFileOpsWin>(*Policy);
-    // FTP state (bookmark config, and later the socket pump) is owned by this main
-    // thread, but the endpoint calls IFtpOps on the accept worker. So the real
-    // bridge is only ever invoked through a main-thread hop: the marshaller owns a
-    // message-only window created here on the main thread, and the decorator the
-    // endpoint sees forwards every FTP call across it (mcp-spec.md C.4 / T4.2). If
-    // the hop window cannot be created the decorator simply yields "ftpUnavailable",
-    // so disk operations still come up normally.
+    // FTP config (bookmarks, credential decrypt) is owned by this main thread, but
+    // the endpoint calls IFtpOps on a connection worker. The bridge therefore hops
+    // only its config-affine steps (OpenSession/CloseSession/enumeration) onto this
+    // thread through the marshaller, and runs the blocking transfer on the worker
+    // itself, so the UI never freezes during a transfer (mcp-spec.md C.4 / T4.2 /
+    // PR #67 C8). The marshaller owns a message-only window created here on the main
+    // thread; if it cannot be created, the runner yields false and the bridge reports
+    // "ftpUnavailable", so disk operations still come up normally.
     Marshaller = std::make_unique<CMainThreadMarshaller>(DLLInstance);
-    FtpBridge = std::make_unique<CFtpOpsBridge>();
     CMainThreadMarshaller* marshaller = Marshaller.get();
     const unsigned int ftpHopTimeoutMs = 15000; // bounded hop; shutdown returns false, never hangs
-    FtpOps = std::make_unique<CMarshalledFtpOps>(
-        *FtpBridge, [marshaller, ftpHopTimeoutMs](const std::function<void()>& fn) {
+    FtpBridge = std::make_unique<CFtpOpsBridge>(
+        [marshaller, ftpHopTimeoutMs](const std::function<void()>& fn) {
             return marshaller->Run(fn, ftpHopTimeoutMs);
         });
     const unsigned long long auditMaxBytes =
@@ -275,7 +275,7 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
 
     mcp::McpEngineContext endpointContext;
     endpointContext.fileOps = FileOps.get();
-    endpointContext.ftpOps = FtpOps.get();
+    endpointContext.ftpOps = FtpBridge.get();
     endpointContext.audit = AuditLog.get();
     endpointContext.policy = Policy.get();
     // Server default for an omitted overwrite flag (C.7); the guard still requires
@@ -312,9 +312,8 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
     {
         Endpoint.reset();
         AuditLog.reset();
-        FtpOps.reset();       // decorator first: it references the marshaller + bridge below
+        FtpBridge.reset();    // bridge first: its runner references the marshaller below
         Marshaller.reset();
-        FtpBridge.reset();
         FileOps.reset();
         Policy.reset();
         CloseListenSocket();
@@ -337,10 +336,12 @@ BOOL CMcpServer::Start(const CMcpServerStartParams& params, char* errBuf, int er
 void CMcpServer::Stop(BOOL force)
 {
     CALL_STACK_MESSAGE2("CMcpServer::Stop(%d)", force);
-    // 'force' is reserved for the Release/critical-shutdown contract (C.5.3 #5).
-    // The skeleton has only the accept worker, which always stops promptly via the
-    // cooperative stop event, so forced operation-abort (CThreadQueue::KillAll)
-    // is not needed until long-running operations exist (T4.6).
+    // 'force' is the Release/critical-shutdown contract (C.5.3 #5): Release consults
+    // IsOperationInProgress to refuse a voluntary (force==FALSE) unload while an
+    // operation is in flight, so a forced Stop is the one that may have to abort one.
+    // Either way Stop aborts in-flight operations cooperatively (RequestStop) and
+    // safe-joins the connection workers below, so the teardown itself is identical
+    // and 'force' is not consulted again here (T4.6).
     (void)force;
 
     EnterCriticalSection(&CS);
@@ -360,23 +361,35 @@ void CMcpServer::Stop(BOOL force)
     if (worker != NULL)
         Workers.KillThread(worker); // signals the stop event, then safe-joins (no TerminateThread)
 
+    // The accept worker has exited, so no new connection worker will be spawned. Ask
+    // any in-flight operation to stop (a long FTP transfer polls this through its
+    // transport within ~200ms) and unblock any pending FTP main-thread hop, then join
+    // every connection worker. Done outside the lock, like the accept-worker join
+    // above, so a status query never stalls behind it (PR #67 C11 / T4.6). KillAll
+    // safe-joins without TerminateThread (C.5.3); a worker finishes once its operation
+    // aborts or its socket times out.
+    if (Endpoint != NULL)
+        Endpoint->RequestStop();
+    if (Marshaller != NULL)
+        Marshaller->SignalShutdown();
+    ConnWorkers.KillAll(TRUE);
+
     EnterCriticalSection(&CS);
-    // The worker has fully exited (KillThread joined it), so the accept loop no
-    // longer touches the endpoint; tear it down before the backends/policy/audit
-    // sink it points at (reverse of the build order in Start). The marshalling
-    // decorator is released before the marshaller and real bridge it references,
-    // and the marshaller's window is destroyed here on the main thread that created
-    // it. Because the worker is already joined, no in-flight hop can target the
-    // window as it is destroyed.
+    // The accept worker and every connection worker have fully exited (KillThread +
+    // ConnWorkers.KillAll joined them), so nothing still touches the endpoint; tear
+    // it down before the backends/policy/audit sink it points at (reverse of the
+    // build order in Start). The FTP bridge is released before the marshaller its
+    // injected runner references, and the marshaller's window is destroyed here on
+    // the main thread that created it. Because the workers are already joined, no
+    // in-flight hop can target the window as it is destroyed.
     Endpoint.reset();
     AuditLog.reset();
     // Releasing the bridge drops its lazily-resolved IFTPAutomation pointer; the
     // bridge holds no open FTP session or credential of its own (sessions, when the
     // headless C.4.3 operations land, are owned and closed by the FTP plug-in), so
     // there is no FTP session to close here beyond letting the pointer go (T4.6).
-    FtpOps.reset();
-    Marshaller.reset();
     FtpBridge.reset();
+    Marshaller.reset();
     FileOps.reset();
     Policy.reset();
     CloseListenSocket();
@@ -389,7 +402,7 @@ void CMcpServer::Stop(BOOL force)
     SecureZeroMemory(Token, sizeof(Token));
     Token[0] = 0;
     AcceptedCount = 0;
-    OpsInFlight = 0; // the worker has joined, so no dispatch can be in flight (T4.6)
+    OpsInFlight = 0; // every connection worker has joined, so no dispatch is in flight (T4.6)
     AuditFilePath.clear(); // no file to tail once stopped (T4.5)
     LeaveCriticalSection(&CS);
 }
@@ -442,6 +455,16 @@ BOOL CMcpServer::IsOperationInProgress()
     // blocks behind an in-flight dispatch that holds work but not the lock.
     return InterlockedCompareExchange(&OpsInFlight, 0, 0) > 0;
 }
+
+// Heap context handed from the accept loop to one connection worker: the server (for
+// the shared endpoint and the in-flight counter) and the accepted, loopback-verified,
+// blocking socket the worker owns and closes. Allocated in RunAcceptLoop, freed by
+// ConnWorkerBody (PR #67 C11). Defined before RunAcceptLoop, which allocates it.
+struct CMcpServer::ConnContext
+{
+    CMcpServer* self;
+    SOCKET client;
+};
 
 DWORD WINAPI CMcpServer::AcceptLoopBody(void* param, HANDLE stopEvent)
 {
@@ -507,72 +530,101 @@ void CMcpServer::RunAcceptLoop(HANDLE stopEvent)
 
             // The listening socket is non-blocking (WSAEventSelect above put it in
             // FD_ACCEPT mode for the stop-aware accept wait), and accept() returns a
-            // socket that INHERITS that non-blocking attribute. HandleConnection does
-            // ordinary blocking recv/send bounded by the SO_RCVTIMEO set below -- but
-            // SO_RCVTIMEO has no effect on a non-blocking socket, where recv instead
-            // fails immediately with WSAEWOULDBLOCK whenever no data is buffered yet.
-            // That races a perfectly well-formed request whose bytes have not quite
-            // landed into a spurious -1 read, which the channel reports as a broken
-            // request and the endpoint answers with a bogus 400. Restore blocking mode
-            // on the accepted socket (clearing any inherited event-select association
-            // first, which FIONBIO requires) so the receive timeout governs instead.
+            // socket that INHERITS that non-blocking attribute. The connection worker
+            // does ordinary blocking recv/send bounded by the timeouts set below --
+            // but SO_RCVTIMEO has no effect on a non-blocking socket, where recv
+            // instead fails immediately with WSAEWOULDBLOCK whenever no data is
+            // buffered yet. That races a perfectly well-formed request whose bytes
+            // have not quite landed into a spurious -1 read, which the channel reports
+            // as a broken request and the endpoint answers with a bogus 400. Restore
+            // blocking mode on the accepted socket (clearing any inherited
+            // event-select association first, which FIONBIO requires) so the timeouts
+            // govern instead.
             WSAEventSelect(client, NULL, 0);
             u_long blockingMode = 0;
             ioctlsocket(client, FIONBIO, &blockingMode);
 
-            // Serve exactly one MCP-over-HTTP request on this loopback connection
-            // through the shared endpoint, then close it (the endpoint sends
-            // Connection: close). A receive timeout bounds a client that connects
-            // and then stalls mid-request so it cannot pin this worker; it does not
-            // bound a legitimate long operation, which runs inside dispatch after
-            // the body is read.
-            //
-            // Connections are served synchronously on this one accept worker for
-            // now: a single trusted local client issues one request at a time.
-            // Per-connection workers and the text/event-stream (GET) progress
-            // channel are a later increment (mcp-spec.md C.3.1, C.5.3).
-            DWORD rcvTimeoutMs = 15000;
-            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&rcvTimeoutMs,
-                       sizeof(rcvTimeoutMs));
-            // Bound send() with the same policy: a client that stalls while reading
-            // the response would otherwise keep the TCP window full and pin this
-            // worker in WriteAll forever. On timeout send fails with WSAETIMEDOUT,
-            // which WriteAll already reports as a dropped connection -- the same
-            // stalled-peer guarantee SO_RCVTIMEO gives recv.
-            DWORD sndTimeoutMs = 15000;
-            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sndTimeoutMs,
-                       sizeof(sndTimeoutMs));
-            if (Endpoint != NULL)
+            // Bound a stalled peer so it cannot pin a connection worker: a receive
+            // timeout for a client that connects then stalls mid-request, and a send
+            // timeout for one that stalls while reading the response (which would
+            // otherwise keep the TCP window full and pin the worker in WriteAll). On
+            // timeout the call fails with WSAETIMEDOUT, which the channel reports as a
+            // dropped connection. Neither bounds a legitimate long operation, which
+            // runs inside dispatch after the body is read.
+            DWORD timeoutMs = 15000;
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeoutMs, sizeof(timeoutMs));
+            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char*)&timeoutMs, sizeof(timeoutMs));
+
+            // Serve this connection on its OWN worker, so a long operation here never
+            // blocks the accept loop from taking the next connection -- which is what
+            // lets a client's `notifications/cancelled` arrive and abort the running
+            // operation (PR #67 C11 / mcp-spec.md C.3.1). The worker owns the socket
+            // and closes it; on Stop, RequestStop aborts the in-flight operation and
+            // ConnWorkers is joined before the endpoint is torn down. If the worker
+            // cannot be launched (allocation failure, or the queue during teardown),
+            // close the socket here so it is never leaked. Plain `new` (not
+            // placement-nothrow): the Salamander debug-heap `new` macro (precomp.h)
+            // rewrites placement arguments, so `new (std::nothrow)` will not compile
+            // under it; that macro's operator new already returns NULL on OOM, so the
+            // NULL check below stays valid in both Debug and Release.
+            ConnContext* ctx = new ConnContext();
+            if (ctx == NULL)
             {
-                mcp::CSocketByteChannel channel(client);
-                // Mark the request in flight for the whole dispatch so a voluntary
-                // (force==FALSE) unload defers to it rather than cutting it off
-                // (T4.6). HandleConnection reports failures by status, never by
-                // throwing, so the paired decrement always runs.
-                InterlockedIncrement(&OpsInFlight);
-                Endpoint->HandleConnection(channel);
-                InterlockedDecrement(&OpsInFlight);
+                closesocket(client);
+                continue;
             }
-            // Graceful close so the loopback client is guaranteed to receive the
-            // complete response and a clean FIN: half-close the send side, then
-            // briefly drain the peer's FIN / any trailing bytes before the hard
-            // close. Calling closesocket() while the socket still holds unread
-            // inbound data makes Windows abort the connection with an RST, which a
-            // conformant HTTP client surfaces as a lost response / "connection reset"
-            // instead of the real status line. A bounded drain keeps a client that
-            // fails to close after Connection: close from pinning this worker.
-            shutdown(client, SD_SEND);
-            DWORD drainTimeoutMs = 2000;
-            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&drainTimeoutMs,
-                       sizeof(drainTimeoutMs));
-            char drain[512];
-            while (recv(client, drain, (int)sizeof(drain), 0) > 0)
+            ctx->self = this;
+            ctx->client = client;
+            if (ConnWorkers.StartThread(ConnWorkerBody, ctx) == NULL)
             {
-                // Discard: after Connection: close we expect only the peer's FIN.
+                delete ctx;
+                closesocket(client);
             }
-            closesocket(client);
         }
     }
 
     WSACloseEvent(acceptEvent);
+}
+
+DWORD WINAPI CMcpServer::ConnWorkerBody(void* param, HANDLE /*stopEvent*/)
+{
+    CALL_STACK_MESSAGE1("CMcpServer::ConnWorkerBody()");
+    ConnContext* ctx = (ConnContext*)param;
+    CMcpServer* self = ctx->self;
+    SOCKET client = ctx->client;
+    delete ctx;
+
+    // Serve exactly one MCP-over-HTTP request through the shared endpoint, then close
+    // (the endpoint sends Connection: close). HandleConnection is safe to run on many
+    // connection workers at once (the session map and each session are guarded) and
+    // never throws, so the paired in-flight decrement always runs. The endpoint
+    // outlives every worker: Stop joins ConnWorkers before resetting it.
+    if (self->Endpoint != NULL)
+    {
+        mcp::CSocketByteChannel channel(client);
+        // In flight for the whole dispatch so a voluntary (force==FALSE) unload defers
+        // to it rather than cutting it off (T4.6).
+        InterlockedIncrement(&self->OpsInFlight);
+        self->Endpoint->HandleConnection(channel);
+        InterlockedDecrement(&self->OpsInFlight);
+    }
+
+    // Graceful close so the loopback client is guaranteed to receive the complete
+    // response and a clean FIN: half-close the send side, then briefly drain the
+    // peer's FIN / any trailing bytes before the hard close. Calling closesocket()
+    // while the socket still holds unread inbound data makes Windows abort the
+    // connection with an RST, which a conformant HTTP client surfaces as a lost
+    // response / "connection reset" instead of the real status line. A bounded drain
+    // keeps a client that fails to close after Connection: close from pinning this
+    // worker.
+    shutdown(client, SD_SEND);
+    DWORD drainTimeoutMs = 2000;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&drainTimeoutMs, sizeof(drainTimeoutMs));
+    char drain[512];
+    while (recv(client, drain, (int)sizeof(drain), 0) > 0)
+    {
+        // Discard: after Connection: close we expect only the peer's FIN.
+    }
+    closesocket(client);
+    return 0;
 }

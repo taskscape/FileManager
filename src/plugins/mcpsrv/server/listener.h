@@ -13,9 +13,11 @@
 // peers, and tears down cleanly on Stop and on plug-in unload. Each accepted
 // connection is served by the SDK-free MCP-over-HTTP endpoint (CMcpHttpServer)
 // over a socket-backed IByteChannel, against the disk backend (confined to the
-// configured roots) and the FTP bridge. Still later: the text/event-stream (GET)
-// progress channel and per-connection workers (C.3.1), the audit log (T4.4), and
-// forced operation-abort on a busy Stop (T4.6).
+// configured roots) and the FTP bridge. Each connection runs on its own worker so
+// a long operation never blocks the next request -- in particular a client's
+// `notifications/cancelled` (C.3.1 concurrency; PR #67 C11); a shutdown aborts any
+// in-flight operation cooperatively before joining those workers (T4.6). Still
+// later: the text/event-stream (GET) progress channel (C.3.1).
 //
 //****************************************************************************
 
@@ -36,8 +38,7 @@
 // headers into every host translation unit; listener.cpp includes them and builds
 // them.
 class CFileOpsWin;
-class CFtpOpsBridge;
-class CMarshalledFtpOps;      // main-thread hop decorator the endpoint actually sees (T4.2)
+class CFtpOpsBridge;           // FTP backend; marshals its own config-affine steps (T4.2)
 class CMainThreadMarshaller;  // host half of the hop (message-only window)
 class CMcpAuditLog;
 namespace mcp
@@ -121,6 +122,16 @@ private:
     static DWORD WINAPI AcceptLoopBody(void* param, HANDLE stopEvent);
     void RunAcceptLoop(HANDLE stopEvent);
 
+    // Per-connection worker body (CThreadQueueStopBody). The accept loop hands each
+    // accepted, loopback-verified socket to one of these on ConnWorkers, so a long
+    // operation on one connection never blocks the accept loop from taking the next
+    // connection -- which is what lets a client's `notifications/cancelled` arrive
+    // and abort a running operation (PR #67 C11). 'param' is a heap ConnContext the
+    // body owns and frees; 'stopEvent' is unused (the op aborts cooperatively via
+    // the endpoint's RequestStop, set before ConnWorkers is joined on Stop).
+    struct ConnContext; // defined in listener.cpp: one accepted connection + the server
+    static DWORD WINAPI ConnWorkerBody(void* param, HANDLE stopEvent);
+
     // Non-blocking socket setup (socket/bind/listen/getsockname). Returns TRUE and
     // sets BoundPort on success, otherwise fills 'errBuf' and closes the socket.
     BOOL OpenListenSocket(int portMode, int port, char* errBuf, int errBufSize);
@@ -128,6 +139,7 @@ private:
 
     CRITICAL_SECTION CS;        // serializes Start/Stop/queries across main + worker
     CThreadQueue Workers;       // owns the accept-loop thread (no raw CreateThread; C.5.3)
+    CThreadQueue ConnWorkers;   // owns the per-connection workers (C.3.1 concurrency; PR #67 C11)
     HANDLE WorkerThread;        // handle from CThreadQueue::StartThread (NULL-test + Kill only)
     SOCKET ListenSock;          // loopback listening socket (INVALID_SOCKET when stopped)
     BOOL Running;
@@ -141,14 +153,13 @@ private:
     // Built on Start, destroyed on Stop after the accept worker has joined, so the
     // worker only ever touches a fully-built endpoint. Declared after the fields
     // above and in dependency order so member teardown destroys each object before
-    // the ones it points at: the endpoint before the marshalling FtpOps wrapper,
-    // that wrapper before the real bridge and the marshaller it references, and the
-    // backends before the policy they confine against.
+    // the ones it points at: the endpoint before the FTP bridge it calls, the bridge
+    // before the marshaller its injected runner references, and the backends before
+    // the policy they confine against.
     std::unique_ptr<mcp::RootAllowlist> Policy;     // confinement roots for this run
     std::unique_ptr<CFileOpsWin> FileOps;           // disk/UNC backend over Policy
-    std::unique_ptr<CMainThreadMarshaller> Marshaller;  // owning-thread hop for FTP ops (T4.2)
-    std::unique_ptr<CFtpOpsBridge> FtpBridge;       // real FTP backend, only ever called on the main thread
-    std::unique_ptr<CMarshalledFtpOps> FtpOps;      // decorator (hops to the main thread) the endpoint sees
+    std::unique_ptr<CMainThreadMarshaller> Marshaller;  // owning-thread hop for FTP config steps (T4.2)
+    std::unique_ptr<CFtpOpsBridge> FtpBridge;       // FTP backend; hops its own OpenSession/CloseSession
     std::unique_ptr<CMcpAuditLog> AuditLog;         // rotating audit sink the endpoint records to
     std::unique_ptr<mcp::CMcpHttpServer> Endpoint;  // HTTP/MCP endpoint the worker serves
 };

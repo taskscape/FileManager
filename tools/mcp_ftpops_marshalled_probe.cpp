@@ -1,26 +1,37 @@
 // SPDX-FileCopyrightText: 2026 Taskscape Ltd
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// MCP main-thread marshalling IFtpOps probe (mcp-spec.md task T4.2 / C.4). Built
-// and run by tools/test-mcp-ftpops-marshalled.ps1. It exercises the real decorator
-// (src/plugins/mcpsrv/bridge/ftpops_marshalled.cpp) against a fake inner IFtpOps
-// and an injected runner, proving the two contracts the decorator guarantees:
+// MCP FTP bridge main-thread marshalling probe (mcp-spec.md task T4.2 / C.4; PR #67
+// C8). Built and run by tools/test-mcp-ftpops-marshalled.ps1. It compiles mcpsrv's
+// REAL bridge (src/plugins/mcpsrv/bridge/ftpops_bridge.cpp) with the resolver it
+// depends on and drives CFtpOpsBridge against a fake IFTPAutomation through an
+// INJECTED runner, proving the ABI-required threading split the bridge now owns
+// itself (ftpautomation.h THREADING):
 //
-//   * every call is forwarded to the inner THROUGH the runner (the main-thread
-//     hop), exactly once, and the inner's result is returned verbatim;
-//   * when the runner reports it could not reach the owning thread (false, e.g.
-//     during shutdown), the op returns ok=false / errorCode="ftpUnavailable" and
-//     the inner is NOT called -- no FTP state is touched off the owning thread.
+//   * OpenSession, CloseSession and bookmark enumeration are the config-affine,
+//     non-blocking steps, so each runs INSIDE the runner (the config-owning-thread
+//     hop);
+//   * List / Download / Upload / Delete / MakeDir -- the blocking transfer -- run
+//     OUTSIDE the runner, on the calling (worker) thread, so a transfer can never
+//     freeze the main thread (the C8 fix);
+//   * when the runner reports it cannot reach the owning thread (false, e.g. during
+//     shutdown), each call yields ok=false / errorCode="ftpUnavailable" and the ABI
+//     is NOT touched off that thread.
 //
-// The real Win32 hop (CMainThreadMarshaller, SendMessageTimeout to a main-thread
-// message window) is host glue validated by the build + release-parity suite; this
-// probe isolates the decorator's forwarding/fallback logic with no threads.
+// The real Win32 hop (CMainThreadMarshaller, a message-only window) is host glue
+// validated by the build + release-parity suite; this probe isolates the bridge's
+// marshalling decision with a synchronous runner and no threads. Earlier this file
+// tested a separate CMarshalledFtpOps decorator; that layer could only wrap a whole
+// Open+op+Close transaction, which forced the transfer onto the main thread, so it
+// was removed and the per-call split moved into the bridge (PR #67 C8).
+
+#include <windows.h>
 
 #include <stdio.h>
 #include <functional>
 #include <string>
 
-#include "bridge/ftpops_marshalled.h"
+#include "bridge/ftpops_bridge.h"
 
 namespace
 {
@@ -34,89 +45,105 @@ void Check(bool ok, const char* description)
         ++g_failures;
 }
 
-// Fake inner: records which method ran and returns a distinguishable OK result so
-// the probe can prove the decorator forwards the call and relays the result.
-class FakeFtpOps : public mcp::IFtpOps
+// True while the injected runner is executing a hopped job, so the fake below can
+// record, per ABI method, whether the bridge invoked it inside a hop (config-owning
+// thread) or outside one (the calling/worker thread). The probe is single-threaded,
+// so a plain bool is sufficient and makes the thread-affinity assertion exact.
+bool g_inHop = false;
+
+// A fake IFTPAutomation reporting v3 that records, for each method, whether it was
+// called inside a hop. It issues a distinctive session id so the probe can confirm
+// the op and close run against the session that open issued.
+class FakeFtpAutomationV3 : public IFTPAutomation
 {
 public:
-    int Calls = 0;
-    std::string Last;
+    int openInHop = -1, closeInHop = -1, opInHop = -1, enumInHop = -1;
+    int openCount = 0, closeCount = 0, opCount = 0, enumCount = 0;
+    int lastSessionIssued = 0, lastOpSession = -1, lastClosedSession = -1;
 
-    mcp::BookmarkList ListBookmarks() override
+    int WINAPI GetInterfaceVersion() override { return FTP_AUTOMATION_VERSION_3; }
+    int WINAPI EnumBookmarks(FTPBookmarkInfo* buf, int bufCount) override
     {
-        ++Calls;
-        Last = "ListBookmarks";
-        mcp::BookmarkList r;
-        r.ok = true;
-        mcp::BookmarkInfo b;
-        b.handle = 7;
-        b.name = "marshalled-host";
-        r.items.push_back(b);
-        return r;
+        ++enumCount;
+        enumInHop = g_inHop ? 1 : 0;
+        (void)buf;
+        (void)bufCount;
+        return 0; // no bookmarks: enough to prove the enumeration ran inside the hop
     }
-    mcp::OpenResult Open(mcp::BookmarkHandle h) override
+    bool WINAPI ResolveBookmark(int, FTPBookmarkInfo*) override { return false; }
+    int WINAPI OpenSession(int, IFTPAutoProgress*, int* sessionOut) override
     {
-        ++Calls;
-        Last = "Open";
-        mcp::OpenResult r;
-        r.ok = true;
-        r.connected = true;
-        r.initialPath = "/start";
-        (void)h;
-        return r;
+        ++openCount;
+        openInHop = g_inHop ? 1 : 0;
+        lastSessionIssued = 4200 + openCount;
+        if (sessionOut != NULL)
+            *sessionOut = lastSessionIssued;
+        return ftpAutoOK;
     }
-    mcp::ListResult List(mcp::BookmarkHandle, const std::string& remotePath) override
+    int WINAPI CloseSession(int session) override
     {
-        ++Calls;
-        Last = "List:" + remotePath;
-        mcp::ListResult r;
-        r.ok = true;
-        mcp::FileEntry e;
-        e.name = "remote.txt";
-        r.entries.push_back(e);
-        return r;
+        ++closeCount;
+        closeInHop = g_inHop ? 1 : 0;
+        lastClosedSession = session;
+        return ftpAutoOK;
     }
-    mcp::OpResult Download(mcp::BookmarkHandle, const std::string&, const mcp::PathSpec&,
-                           const mcp::OpFlags&, mcp::IMcpProgress&) override
+    int WINAPI List(int session, const char*, IFTPListSink*) override
     {
-        ++Calls;
-        Last = "Download";
-        mcp::OpResult r;
-        r.ok = true;
-        r.bytes = 123;
-        return r;
+        ++opCount;
+        opInHop = g_inHop ? 1 : 0;
+        lastOpSession = session;
+        return ftpAutoOK;
     }
-    mcp::OpResult Upload(mcp::BookmarkHandle, const mcp::PathSpec&, const std::string&,
-                         const mcp::OpFlags&, mcp::IMcpProgress&) override
+    int WINAPI Download(int session, const char*, const char*, int, IFTPAutoProgress*) override
     {
-        ++Calls;
-        Last = "Upload";
-        mcp::OpResult r;
-        r.ok = true;
-        r.bytes = 456;
-        return r;
+        ++opCount;
+        opInHop = g_inHop ? 1 : 0;
+        lastOpSession = session;
+        return ftpAutoOK;
     }
-    mcp::OpResult Delete(mcp::BookmarkHandle, const std::string&, const mcp::OpFlags&,
-                         mcp::IMcpProgress&) override
+    int WINAPI Upload(int session, const char*, const char*, int, IFTPAutoProgress*) override
     {
-        ++Calls;
-        Last = "Delete";
-        mcp::OpResult r;
-        r.ok = true;
-        return r;
+        ++opCount;
+        opInHop = g_inHop ? 1 : 0;
+        lastOpSession = session;
+        return ftpAutoOK;
     }
-    mcp::OpResult MakeDir(mcp::BookmarkHandle, const std::string&) override
+    int WINAPI Delete(int session, const char*, int, IFTPAutoProgress*) override
     {
-        ++Calls;
-        Last = "MakeDir";
-        mcp::OpResult r;
-        r.ok = true;
+        ++opCount;
+        opInHop = g_inHop ? 1 : 0;
+        lastOpSession = session;
+        return ftpAutoOK;
+    }
+    int WINAPI MakeDir(int session, const char*) override
+    {
+        ++opCount;
+        opInHop = g_inHop ? 1 : 0;
+        lastOpSession = session;
+        return ftpAutoOK;
+    }
+};
+
+// Bridge subclass whose resolution seam returns the fake at v3 (no ftp.spl), built
+// with an injected runner so the probe controls the hop.
+class BridgeWithFakeV3 : public CFtpOpsBridge
+{
+public:
+    explicit BridgeWithFakeV3(McpMainThreadRunner runner) : CFtpOpsBridge(std::move(runner)) {}
+    FakeFtpAutomationV3 fake;
+
+protected:
+    CFtpAutomationResolution Resolve() override
+    {
+        CFtpAutomationResolution r;
+        r.status = CFtpAutomationStatus::Available;
+        r.iface = &fake;
+        r.negotiatedVersion = FTP_AUTOMATION_VERSION_3;
         return r;
     }
 };
 
-// A no-op progress sink for the transfer signatures.
-class ProgressDouble : public mcp::IMcpProgress
+class NoProgress : public mcp::IMcpProgress
 {
 public:
     void Report(uint64_t, uint64_t, const std::wstring&) override {}
@@ -127,70 +154,96 @@ public:
 
 int main()
 {
-    printf("MCP marshalled-FtpOps probe (T4.2)\n\n");
+    printf("MCP FTP bridge marshalling probe (T4.2 / PR #67 C8)\n\n");
 
-    ProgressDouble progress;
+    NoProgress progress;
     const mcp::PathSpec local = mcp::PathSpec();
     const mcp::OpFlags flags = mcp::OpFlags();
 
-    // ---- Runner that runs the work inline (as the real one does on the main
-    //      thread) and counts how many times it was asked to hop. ----
+    // ---- Runner that runs the job inline (as the real one does on the owning
+    //      thread), flags g_inHop for its duration, and counts hops. ----
     {
-        FakeFtpOps fake;
         int hops = 0;
-        CMarshalledFtpOps ops(fake, [&](const std::function<void()>& fn) {
+        auto runner = [&](const std::function<void()>& fn) {
             ++hops;
+            g_inHop = true;
             fn();
+            g_inHop = false;
             return true;
-        });
+        };
 
-        mcp::BookmarkList bl = ops.ListBookmarks();
-        Check(bl.ok && bl.items.size() == 1 && bl.items[0].name == "marshalled-host",
-              "ListBookmarks forwards and relays the inner result");
-        Check(fake.Last == "ListBookmarks", "ListBookmarks reached the inner");
+        // A transfer: OpenSession + CloseSession hop (2 hops), the op does NOT.
+        {
+            BridgeWithFakeV3 bridge(runner);
+            hops = 0;
+            mcp::OpResult dr = bridge.Download(7, "/pub/x", local, flags, progress);
+            Check(dr.ok, "Download succeeds through the injected runner");
+            Check(hops == 2, "Download hops exactly twice (OpenSession + CloseSession)");
+            Check(bridge.fake.openInHop == 1, "OpenSession runs INSIDE the hop (config-owning thread)");
+            Check(bridge.fake.closeInHop == 1, "CloseSession runs INSIDE the hop (config-owning thread)");
+            Check(bridge.fake.opInHop == 0, "the blocking transfer runs OUTSIDE the hop (worker thread) -- C8");
+            Check(bridge.fake.opCount == 1 && bridge.fake.lastOpSession == bridge.fake.lastSessionIssued,
+                  "the transfer runs against the session OpenSession issued");
+            Check(bridge.fake.lastClosedSession == bridge.fake.lastSessionIssued,
+                  "CloseSession closes the very session OpenSession issued");
+        }
 
-        mcp::OpenResult orr = ops.Open(7);
-        Check(orr.ok && orr.connected && orr.initialPath == "/start", "Open forwards and relays");
+        // List behaves identically (same WithSession path).
+        {
+            BridgeWithFakeV3 bridge(runner);
+            hops = 0;
+            mcp::ListResult lr = bridge.List(7, "/pub");
+            Check(lr.ok && hops == 2 && bridge.fake.opInHop == 0,
+                  "List hops only OpenSession/CloseSession; the listing runs on the worker thread");
+        }
 
-        mcp::ListResult lr = ops.List(7, "/pub");
-        Check(lr.ok && lr.entries.size() == 1 && fake.Last == "List:/pub",
-              "List forwards the remote path and relays entries");
+        // ListBookmarks is pure config: one hop, enumeration inside it.
+        {
+            BridgeWithFakeV3 bridge(runner);
+            hops = 0;
+            mcp::BookmarkList bl = bridge.ListBookmarks();
+            Check(bl.ok, "ListBookmarks succeeds through the runner");
+            Check(hops == 1 && bridge.fake.enumInHop == 1,
+                  "ListBookmarks hops once and enumerates INSIDE the hop");
+        }
 
-        mcp::OpResult dr = ops.Download(7, "/pub/x", local, flags, progress);
-        Check(dr.ok && dr.bytes == 123, "Download forwards and relays bytes");
-        mcp::OpResult ur = ops.Upload(7, local, "/pub/x", flags, progress);
-        Check(ur.ok && ur.bytes == 456, "Upload forwards and relays bytes");
-        mcp::OpResult delr = ops.Delete(7, "/pub/x", flags, progress);
-        Check(delr.ok && fake.Last == "Delete", "Delete forwards");
-        mcp::OpResult mkr = ops.MakeDir(7, "/pub/new");
-        Check(mkr.ok && fake.Last == "MakeDir", "MakeDir forwards");
-
-        Check(hops == 7, "every op hopped through the runner exactly once");
-        Check(fake.Calls == 7, "the inner was called exactly once per op");
+        // Open is OpenSession + CloseSession, both config-affine: a single hop.
+        {
+            BridgeWithFakeV3 bridge(runner);
+            hops = 0;
+            mcp::OpenResult orr = bridge.Open(7);
+            Check(orr.ok && orr.connected, "Open succeeds through the runner");
+            Check(hops == 1 && bridge.fake.openInHop == 1 && bridge.fake.closeInHop == 1,
+                  "Open opens and closes inside a single hop; no transfer runs");
+            Check(bridge.fake.opCount == 0, "Open drives no transfer op");
+        }
     }
 
-    // ---- Runner that cannot reach the owning thread (shutdown): each op returns
-    //      ftpUnavailable and the inner is never touched. ----
+    // ---- Runner that cannot reach the owning thread (shutdown): each call yields
+    //      ftpUnavailable and the ABI is never touched off that thread. ----
     {
-        FakeFtpOps fake;
-        CMarshalledFtpOps ops(fake, [&](const std::function<void()>&) { return false; });
+        auto failing = [](const std::function<void()>&) { return false; };
 
-        mcp::BookmarkList bl = ops.ListBookmarks();
-        Check(!bl.ok && bl.errorCode == "ftpUnavailable", "ListBookmarks -> ftpUnavailable when the hop fails");
-        mcp::OpenResult orr = ops.Open(7);
-        Check(!orr.ok && orr.errorCode == "ftpUnavailable", "Open -> ftpUnavailable when the hop fails");
-        mcp::ListResult lr = ops.List(7, "/pub");
-        Check(!lr.ok && lr.errorCode == "ftpUnavailable", "List -> ftpUnavailable when the hop fails");
-        mcp::OpResult dr = ops.Download(7, "/pub/x", local, flags, progress);
-        Check(!dr.ok && dr.errorCode == "ftpUnavailable", "Download -> ftpUnavailable when the hop fails");
-        mcp::OpResult ur = ops.Upload(7, local, "/pub/x", flags, progress);
-        Check(!ur.ok && ur.errorCode == "ftpUnavailable", "Upload -> ftpUnavailable when the hop fails");
-        mcp::OpResult delr = ops.Delete(7, "/pub/x", flags, progress);
-        Check(!delr.ok && delr.errorCode == "ftpUnavailable", "Delete -> ftpUnavailable when the hop fails");
-        mcp::OpResult mkr = ops.MakeDir(7, "/pub/new");
-        Check(!mkr.ok && mkr.errorCode == "ftpUnavailable", "MakeDir -> ftpUnavailable when the hop fails");
-
-        Check(fake.Calls == 0, "the inner is never called when the main-thread hop fails");
+        {
+            BridgeWithFakeV3 bridge(failing);
+            mcp::OpResult dr = bridge.Download(7, "/pub/x", local, flags, progress);
+            Check(!dr.ok && dr.errorCode == "ftpUnavailable",
+                  "Download -> ftpUnavailable when the OpenSession hop cannot run");
+            Check(bridge.fake.openCount == 0 && bridge.fake.opCount == 0,
+                  "a failed open hop touches neither OpenSession nor the transfer");
+        }
+        {
+            BridgeWithFakeV3 bridge(failing);
+            mcp::BookmarkList bl = bridge.ListBookmarks();
+            Check(!bl.ok && bl.errorCode == "ftpUnavailable" && bridge.fake.enumCount == 0,
+                  "ListBookmarks -> ftpUnavailable and never enumerates when the hop fails");
+        }
+        {
+            BridgeWithFakeV3 bridge(failing);
+            mcp::OpenResult orr = bridge.Open(7);
+            Check(!orr.ok && orr.errorCode == "ftpUnavailable" && bridge.fake.openCount == 0,
+                  "Open -> ftpUnavailable and never opens a session when the hop fails");
+        }
     }
 
     printf("\n%s (%d failed check(s))\n", g_failures == 0 ? "PROBE PASSED" : "PROBE FAILED", g_failures);
