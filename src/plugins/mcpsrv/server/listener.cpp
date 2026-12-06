@@ -366,8 +366,8 @@ void CMcpServer::Stop(BOOL force)
     // transport within ~200ms) and unblock any pending FTP main-thread hop, then join
     // every connection worker. Done outside the lock, like the accept-worker join
     // above, so a status query never stalls behind it (PR #67 C11 / T4.6). KillAll
-    // safe-joins without TerminateThread (C.5.3); a worker finishes once its operation
-    // aborts or its socket times out.
+    // safe-joins per C.5.3, never a forced TerminateThread; a worker finishes once its
+    // operation aborts or its socket times out.
     if (Endpoint != NULL)
         Endpoint->RequestStop();
     if (Marshaller != NULL)
