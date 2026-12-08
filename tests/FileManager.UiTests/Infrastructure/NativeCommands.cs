@@ -44,6 +44,13 @@ internal static class NativeCommands
     internal const int Pack = 850;
     internal const int Unpack = 851;
     internal const int CompareDirectories = 737;
+    // CM_ACTIVENAME/EXT/TIME/SIZE apply the panel column sortings; repeating the same command reverses it.
+    internal const int SortByName = 700;
+    internal const int SortByExtension = 701;
+    internal const int SortByTime = 702;
+    internal const int SortBySize = 703;
+    // CM_CLIPCOPYNAME copies the focused panel item's name to the clipboard, so tests can probe the caret.
+    internal const int ClipCopyName = 710;
     internal const int ChangeCase = 747;
     internal const int ChangeAttributes = 748;
     internal const int ConvertFiles = 814;
@@ -881,6 +888,15 @@ internal static class NativeCommands
         // Insert is the native panel gesture that selects the focused item while preserving prior selections.
         SetFocus(listHandle);
         SendMessage(listHandle, WmKeyDown, 0x2D, 0); // VK_INSERT
+    }
+
+    internal static void PressEnd(nint listHandle)
+    {
+        TraceAction("press-end", listHandle);
+        // End is the native panel gesture that moves the caret to the last listed item
+        // without the quick-search state a type-ahead focus would leave behind.
+        SetFocus(listHandle);
+        SendMessage(listHandle, WmKeyDown, 0x23, 0); // VK_END
     }
 
     internal static void SelectFocusedListViewItem(nint listHandle)

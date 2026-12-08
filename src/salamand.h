@@ -155,6 +155,18 @@ public:
         }
         return TRUE;
     }
+
+    // Exchange the held blocks with another arena; lets a caller keep the name strings
+    // of a detached listing alive while the panel reads a fresh listing into a new arena
+    void Swap(CStringArena& other)
+    {
+        CArenaBlock* first = FirstBlock;
+        FirstBlock = other.FirstBlock;
+        other.FirstBlock = first;
+        CArenaBlock* current = CurrentBlock;
+        CurrentBlock = other.CurrentBlock;
+        other.CurrentBlock = current;
+    }
 };
 
 //
