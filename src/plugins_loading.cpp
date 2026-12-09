@@ -2597,23 +2597,22 @@ BOOL CPluginData::InitDLL(HWND parent, BOOL quiet, BOOL waitCursor, BOOL showUns
     struct CPluginLoadLogScope
     {
         BOOL Enabled;
-        const char* DllName;
-        const char* PluginName;
-        const HINSTANCE* DllHandle;
+        const CPluginData& Plugin;
 
-        CPluginLoadLogScope(BOOL enabled, const char* dllName, const char* pluginName, const HINSTANCE* dllHandle)
-            : Enabled(enabled), DllName(dllName), PluginName(pluginName), DllHandle(dllHandle)
+        CPluginLoadLogScope(BOOL enabled, const CPluginData& plugin)
+            : Enabled(enabled), Plugin(plugin)
         {
             if (Enabled)
-                ExecLogPluginLoadStart(DllName, PluginName);
+                ExecLogPluginLoadStart(Plugin.DLLName, Plugin.Name);
         }
 
         ~CPluginLoadLogScope()
         {
+            // Registration can free and replace the name before the load completes.
             if (Enabled)
-                ExecLogPluginLoadResult(DllName, PluginName, DllHandle != NULL && *DllHandle != NULL);
+                ExecLogPluginLoadResult(Plugin.DLLName, Plugin.Name, Plugin.DLL != NULL);
         }
-    } loadLogScope(shouldLogLoad, DLLName, Name, &DLL);
+    } loadLogScope(shouldLogLoad, *this);
 
 #ifdef _WIN64 // FIXME_X64_WINSCP - this probably needs a different solution... (ignoring missing WinSCP in the x64 version of Salamander)
     const char* pluginNameEN;
