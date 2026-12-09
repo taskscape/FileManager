@@ -2398,6 +2398,11 @@ void CFilesWindow::RefreshDirectory(BOOL probablyUselessRefresh, BOOL forceReloa
     CSalamanderDirectory* oldPluginFSDir = GetPluginFSDir();                   // FS data
     CFilesArray* oldFiles = Files;                                             // common data (except for disk, shallow copies)
     CFilesArray* oldDirs = Dirs;                                               // common data (except for disk, shallow copies)
+    // The detached listing's name strings are allocated from the panel's shared file-name
+    // arena (CFilesArray::SetArena), which ReadDirectory releases before it re-fills the
+    // panel; keep them alive for the selection-transfer and focus-restore below by moving
+    // the arena to the detached listing until it is released or restored.
+    CStringArena detachedListingNames;
     DWORD oldValidFileData = ValidFileData;                                    // backup of the valid data mask (it can be recalculated, but that is unnecessarily complicated)
     CPluginDataInterfaceEncapsulation oldPluginData(PluginData.GetInterface(), // archive/FS data
                                                     PluginData.GetDLLName(),
@@ -2469,6 +2474,13 @@ void CFilesWindow::RefreshDirectory(BOOL probablyUselessRefresh, BOOL forceReloa
         VisibleItemsArraySurround.InvalidateArr();
         Files = oldFiles;
         Dirs = oldDirs;
+        if (detachedListingNames.IsActive())
+        {
+            // the detached listing is restored into the panel: hand its name arena back and
+            // drop any strings an interrupted new enumeration already allocated
+            FileNamesArena.Release();
+            FileNamesArena.Swap(detachedListingNames);
+        }
         PluginData.Init(oldPluginData.GetInterface(), oldPluginData.GetDLLName(),
                         oldPluginData.GetVersion(), oldPluginData.GetPluginInterface(),
                         oldPluginData.GetBuiltForVersion());
@@ -2519,6 +2531,14 @@ void CFilesWindow::RefreshDirectory(BOOL probablyUselessRefresh, BOOL forceReloa
         if (setWait)
             SetCursor(oldCur);
         return; // exit without performing a refresh (error exit)
+    }
+
+    if (!OnlyDetachFSListing)
+    {
+        // Move the arena holding the detached listing's name strings out of the panel:
+        // ReadDirectory releases FileNamesArena and lets the new enumeration allocate
+        // names from a fresh one, which would corrupt the old names still referenced above.
+        detachedListingNames.Swap(FileNamesArena);
     }
 
     int oldSelectedCount = SelectedCount;
@@ -2661,6 +2681,9 @@ void CFilesWindow::RefreshDirectory(BOOL probablyUselessRefresh, BOOL forceReloa
 
             ReleaseListingBody(oldPanelType, oldArchiveDir, oldPluginFSDir, oldPluginData,
                                oldFiles, oldDirs, TRUE);
+            // the old listing is released without being restored: drop the arena that kept
+            // its name strings alive (the final release below is not reached on this path)
+            detachedListingNames.Release();
 
             if (oldIconCache != NULL)
             {
@@ -3144,6 +3167,8 @@ void CFilesWindow::RefreshDirectory(BOOL probablyUselessRefresh, BOOL forceReloa
     // release the backup of the old listing
     ReleaseListingBody(oldPanelType, oldArchiveDir, oldPluginFSDir, oldPluginData,
                        oldFiles, oldDirs, TRUE);
+    // the detached listing is fully released: drop the arena that kept its name strings alive
+    detachedListingNames.Release();
 
     // hide the cursor in quick-search mode before drawing
     if (QuickSearchMode)
