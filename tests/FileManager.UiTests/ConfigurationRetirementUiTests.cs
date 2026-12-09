@@ -10,7 +10,6 @@ namespace FileManager.UiTests;
 public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
 {
     private static string Marker(string name) => Path.Combine(UiTestSettings.TestDataRoot, ".config-retirement." + name);
-    private static string SaveStatus => Path.Combine(UiTestSettings.TestDataRoot, ".config-save-status");
 
     [TestCase(false)]
     [TestCase(true)]
@@ -71,7 +70,7 @@ public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
         Assert.That(Snapshot(), Is.EqualTo(original));
         File.WriteAllText(Marker("release"), "continue");
         await WaitFor(() => File.Exists(Marker("completed")), "Retirement did not release the save mutex.");
-        await WaitFor(() => File.Exists(SaveStatus) && File.ReadAllText(SaveStatus) == "complete", "The other process could not finish its queued save.");
+        await WaitFor(ConfigurationSaveStatus.IsComplete, "The other process could not finish its queued save.");
         var current = Snapshot();
         Assert.That(current.Token, Is.Not.EqualTo(original.Token));
         Assert.That(HasGeneration(current.Generation), Is.True);
@@ -90,7 +89,7 @@ public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
     {
         await DeleteSaveStatusWhenReleased();
         NativeCommands.Execute(NativeMainWindowHandle, 687); // explicit Save Configuration
-        await WaitFor(() => File.Exists(SaveStatus) && File.ReadAllText(SaveStatus) == "complete", "Baseline save did not finish.");
+        await WaitFor(ConfigurationSaveStatus.IsComplete, "Baseline save did not finish.");
     }
 
     private void AssertSettingsSurviveRestart()
@@ -110,7 +109,7 @@ public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
         ToggleFirstConfigurationCheckBox(dialog);
         await DeleteSaveStatusWhenReleased();
         CommitConfigurationDialogWithoutWaiting(dialog);
-        await WaitFor(() => File.Exists(SaveStatus) && File.ReadAllText(SaveStatus) == "complete", "Concurrent save did not finish.");
+        await WaitFor(ConfigurationSaveStatus.IsComplete, "Concurrent save did not finish.");
     }
 
     private static async Task DeleteSaveStatusWhenReleased()
@@ -121,7 +120,7 @@ public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
         {
             try
             {
-                File.Delete(SaveStatus);
+                File.Delete(ConfigurationSaveStatus.MarkerPath);
                 return;
             }
             catch (IOException)
@@ -134,7 +133,7 @@ public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
             }
         }
 
-        File.Delete(SaveStatus);
+        File.Delete(ConfigurationSaveStatus.MarkerPath);
     }
 
     private static (int Generation, string Token) Snapshot()
