@@ -80,13 +80,12 @@ public sealed class ConfigurationPayloadFailureUiTests : FileManagerUiTestBase
 
     private void WaitForExplicitSave()
     {
-        var status = Path.Combine(UiTestSettings.TestDataRoot, ".config-save-status");
-        File.Delete(status);
+        File.Delete(ConfigurationSaveStatus.MarkerPath);
         NativeCommands.Execute(NativeMainWindowHandle, 687); // CM_SAVECONFIG, the normal explicit save command
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
         while (DateTime.UtcNow < deadline)
         {
-            if (File.Exists(status) && File.ReadAllText(status) == "complete") return;
+            if (ConfigurationSaveStatus.IsComplete()) return;
             Thread.Sleep(50);
         }
         Assert.Fail("The explicit baseline save did not complete.");
