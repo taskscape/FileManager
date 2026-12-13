@@ -816,7 +816,8 @@ FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     DEFPUSHBUTTON   "Ponów",IDOK,9,70,55,14,WS_GROUP
     PUSHBUTTON      "&Nadpisz",CM_SIED_OVERWRITE,69,70,55,14
-    PUSHBUTTON      "Nadpisz &wszystkie",CM_SIED_OVERWRITEALL,129,70,55,14
+    // Keep the Overwrite All caption short enough for the button width.
+    PUSHBUTTON      "&Wszystkie",CM_SIED_OVERWRITEALL,129,70,55,14
     PUSHBUTTON      "&Pomiń",IDB_SCRD_SKIP,189,70,55,14
     PUSHBUTTON      "Anuluj",IDCANCEL,249,70,55,14
     PUSHBUTTON      "Pomoc",IDHELP,309,70,55,14

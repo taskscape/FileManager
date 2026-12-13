@@ -66,6 +66,14 @@ public sealed class FtpDownloadReliabilityUiTests : FileOperationUiTestBase
         RestartFileManager();
         await using var server = new LoopbackFtpDownloadServer();
         await BeginTransfer(server, move: false);
+        // Inspect the localized conflict prompt before the transfer waiter can approve it.
+        var conflict = WaitForWindow(window => NativeCommands.HasDialogButton(window.Properties.NativeWindowHandle.Value, 1309));
+        var conflictHandle = conflict.Properties.NativeWindowHandle.Value;
+        Assert.That(NativeCommands.GetDialogControlText(conflictHandle, 1), Is.EqualTo("Ponów"));
+        Assert.That(NativeCommands.GetDialogControlText(conflictHandle, 1309), Is.EqualTo("&Wszystkie"));
+        using (var conflictCapture = conflict.Capture())
+            conflictCapture.Save(Path.Combine(UiTestSettings.ExecutionTranscriptRoot, "ftp-polish-overwrite.png"), System.Drawing.Imaging.ImageFormat.Png);
+        NativeCommands.PostDialogButtonClick(conflictHandle, 1309);
         await WaitFor(() => server.TransferPaused.Task.IsCompleted, "Polish FTP transfer did not reach its payload barrier.");
         var progress = WaitForWindow(window => NativeCommands.HasDialogControl(window.Properties.NativeWindowHandle.Value, 761));
         var handle = progress.Properties.NativeWindowHandle.Value;

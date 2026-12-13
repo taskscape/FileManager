@@ -431,7 +431,8 @@ CColorGraph::WindowProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
 //
 
 CButton::CButton(HWND hDlg, int ctrlID, DWORD flags, CObjectOrigin origin)
-    : CWindow(hDlg, ctrlID, origin)
+    // Preserve the native button's Unicode window procedure when subclassing a resource control.
+    : CWindow(hDlg, ctrlID, origin, IsWindowUnicode(GetDlgItem(hDlg, ctrlID)))
 {
     Flags = flags;
     DropDownPressed = FALSE;
@@ -640,9 +641,9 @@ void CButton::PaintFace(HDC hdc, const RECT* rect, BOOL enabled)
     {
         // text
 
-        // get the button text
-        char buff[500];
-        GetWindowText(HWindow, buff, 500);
+        // Read the native caption as UTF-16 to preserve localized characters through painting.
+        WCHAR caption[500] = {};
+        GetWindowTextW(HWindow, caption, _countof(caption));
 
         // get the current font
         HFONT hFont = (HFONT)SendMessage(HWindow, WM_GETFONT, 0, 0);
@@ -655,7 +656,7 @@ void CButton::PaintFace(HDC hdc, const RECT* rect, BOOL enabled)
         DWORD dtFlags = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
         if (UIState & UISF_HIDEACCEL)
             dtFlags |= DT_HIDEPREFIX;
-        DrawTextUtf8(hdc, buff, -1, &r2, dtFlags); // UTF-8 label; ANSI DrawText would mangle diacritics
+        DrawTextW(hdc, caption, -1, &r2, dtFlags);
         SetTextColor(hdc, oldTextColor);
         SetBkMode(hdc, oldBkMode);
         SelectObject(hdc, hOldFont);
@@ -665,11 +666,7 @@ void CButton::PaintFace(HDC hdc, const RECT* rect, BOOL enabled)
     {
         BOOL empty = FALSE;
         if ((wndStyle & BS_ICON) == 0)
-        {
-            char buff[500];
-            GetWindowText(HWindow, buff, 500);
-            empty = (buff[0] == 0);
-        }
+            empty = (GetWindowTextLengthW(HWindow) == 0);
 
         SIZE sz;
         SVGArrowRight.GetSize(&sz);
