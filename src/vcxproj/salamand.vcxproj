@@ -521,6 +521,8 @@
     </ClCompile>
     <ClCompile Include="..\safefile.cpp">
     </ClCompile>
+    <!-- Compile the per-user folder registration and the shell launch handoff together. -->
+    <ClCompile Include="..\explorer_replacement.cpp" />
     <ClCompile Include="..\app_entry.cpp">
     </ClCompile>
     <ClCompile Include="..\app_graphics.cpp">

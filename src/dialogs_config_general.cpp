@@ -3,6 +3,7 @@
 // CommentsTranslationProject: TRANSLATED
 
 #include "precomp.h"
+#include "explorer_replacement.h"
 #include "common/utf8_menu_text.h" // Localized menu captions are UTF-8, while native HMENU strings are Unicode.
 #include "common/utf8_control_text.h"
 
@@ -828,6 +829,17 @@ void CConfigPageGeneral::Transfer(CTransferInfo& ti)
     ti.EditLine(IDE_TIMERESOLUTION, Configuration.TimeResolution);
     //  ti.CheckBox(IDC_LANTASTICCHECK, Configuration.LantasticCheck);
     ti.CheckBox(IDC_ONLYONEINSTANCE, Configuration.OnlyOneInstance);
+
+    // The checkbox reflects the per-user Shell registration independently of profile saves.
+    if (GetDlgItem(HWindow, IDC_EXPLORERREPLACEMENT) != NULL)
+    {
+        const bool registered = HasExplorerReplacement();
+        int enabled = registered;
+        ti.CheckBox(IDC_EXPLORERREPLACEMENT, enabled);
+        if (ti.Type == ttDataFromWindow && (enabled != FALSE) != registered &&
+            SetExplorerReplacement(enabled != FALSE) != ERROR_SUCCESS)
+            SalMessageBox(HWindow, LoadStr(IDS_EXPLORERREGISTRATIONFAILED), LoadStr(IDS_ERRORTITLE), MB_OK | MB_ICONERROR);
+    }
     ti.CheckBox(IDC_MINBEEPWHENDONE, Configuration.MinBeepWhenDone);
     ti.CheckBox(IDC_USESALOPEN, Configuration.UseSalOpen);
     ti.CheckBox(IDC_QUICKRENAME_SELALL, Configuration.QuickRenameSelectAll);

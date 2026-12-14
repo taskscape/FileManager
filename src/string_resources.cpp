@@ -1963,10 +1963,9 @@ void MinimizeApp(HWND mainWnd)
 }
 
 // ****************************************************************************
-BOOL CheckOnlyOneInstance(const CCommandLineParams* cmdLineParams)
+void ReadOnlyOneInstanceSetting()
 {
-    // :-) a small gift for the transition to the text config :-))))
-    // load even if ForceOnlyOneInstance == TRUE
+    // The setting lives in the same committed configuration generation for both launch paths.
     LoadSaveToRegistryMutex.Enter();
     HKEY salamander;
     if (SALAMANDER_ROOT_REG != NULL &&
@@ -1983,6 +1982,11 @@ BOOL CheckOnlyOneInstance(const CCommandLineParams* cmdLineParams)
     }
     LoadSaveToRegistryMutex.Leave();
 
+}
+
+BOOL CheckOnlyOneInstance(const CCommandLineParams* cmdLineParams)
+{
+    ReadOnlyOneInstanceSetting();
     if (Configuration.ForceOnlyOneInstance || Configuration.OnlyOneInstance)
     {
         return TaskList.ActivateRunningInstance(cmdLineParams);

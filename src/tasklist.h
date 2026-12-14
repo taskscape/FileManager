@@ -141,6 +141,8 @@ public:
 
     // if 'timeouted' is not NULL, sets whether failure was caused by timeout when waiting for shared memory
     BOOL ActivateRunningInstance(const CCommandLineParams* cmdLineParams, BOOL* timeouted = NULL);
+    // Shell folder opens use a separate acknowledged message and retain the legacy shared-memory layout.
+    bool FindFolderReceiver(HWND& window, DWORD& pid, bool& pending);
 
     // finds us in process list and sets 'ProcessState' and 'HMainWindow'; returns TRUE on success, otherwise FALSE
     // if 'timeouted' is not NULL, sets whether failure was caused by timeout when waiting for shared memory

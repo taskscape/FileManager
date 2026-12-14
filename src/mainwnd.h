@@ -16,6 +16,8 @@ extern const int MIN_WIN_WIDTH;
 struct CCommandLineParams;
 
 // if the user disallows multiple instances, just activate the previous one
+// Shell launches also read the saved instance policy before selecting a receiver.
+void ReadOnlyOneInstanceSetting();
 BOOL CheckOnlyOneInstance(const CCommandLineParams* cmdLineParams);
 
 // sends the WM_USER_CFGCHANGED message to open internal viewer and find windows

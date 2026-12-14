@@ -3,6 +3,7 @@
 // CommentsTranslationProject: TRANSLATED
 
 #include "precomp.h"
+#include "explorer_replacement.h"
 #include "common/utf8_menu_text.h" // Localized menu captions are UTF-8, while native HMENU strings are Unicode.
 
 #include "update_check.h"
@@ -723,6 +724,15 @@ CMainWindow::WindowProc(UINT uMsg, WPARAM wParam, LPARAM lParam)
     SLOW_CALL_STACK_MESSAGE4("CMainWindow::WindowProc(0x%X, 0x%IX, 0x%IX)", uMsg, wParam, lParam);
     switch (uMsg)
     {
+    case WM_COPYDATA:
+    {
+        // Acknowledge the copied payload before navigation, which can run a modal dialog.
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+        if (IsExplorerFolderRequest(data))
+            return CanClose && QueueExplorerFolder(HWindow, *data) ? TRUE : FALSE;
+        break;
+    }
+
     case WM_CREATE:
     {
         // Register before creating worker-facing services so their notifications carry this window generation.

@@ -48,6 +48,12 @@ For a recurring location, configure a **Hot Path** in **Configuration → Hot Pa
 
 **Scenario — switching between a project and its delivery share:** Keep the project in one panel, store the delivery share as a Hot Path, and open it in the other. Before copying, inspect both path lines. This avoids accidentally placing the delivery inside the working project.
 
+### Open Windows folders in File Manager
+
+In **Configuration → General**, select **Open folders in File Manager by default** and choose **OK**. Windows uses this setting for your account when apps and shortcuts use the standard folder-opening action. With **Allow only one instance of File Manager at one time** enabled, the active panel in the running window opens the folder. Otherwise, each request opens a new File Manager window.
+
+Clear the setting and choose **OK** to restore the previous folder handler. Setup also restores the handler when you uninstall under the same Windows account. On a shared computer, turn off the setting in each account that enabled it before uninstalling from a different account. Apps that specifically launch Explorer or use it to reveal a selected file can still open Explorer.
+
 ### Sort, display, and filter a panel
 
 Click a column heading to sort a folder by name, extension, size, time, or another available column. Change the panel view in the View menu to choose how much detail to show. **Commands → Calculate Directory Sizes** (**Ctrl+Shift+F10**) computes sizes for the folders in the active panel; then sort by Size to find large directories. Pressing **Space** on a folder both selects it and calculates its size.

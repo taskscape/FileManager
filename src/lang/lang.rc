@@ -127,6 +127,9 @@ BEGIN
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,1,146,282,12
     CONTROL         "&Keep environment variables updated to system values",IDC_RELOADENVVARS,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,1,159,193,12
+    // This opt-in applies to the signed-in user and takes effect when the dialog is accepted.
+    CONTROL         "Open &folders in File Manager by default",IDC_EXPLORERREPLACEMENT,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,1,172,267,12
 END
 
 IDD_CFGPAGE_REGIONAL DIALOGEX 65, 18, 299, 231

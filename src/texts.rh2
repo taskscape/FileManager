@@ -2732,6 +2732,10 @@
 #define IDS_CLOSINGSAVINGCONFIG           14203
 #define IDS_CLOSINGWAITINGFORDISKCACHE    14204
 
+// Explorer replacement can fail independently of ordinary profile preferences.
+#define IDS_EXPLORERREGISTRATIONFAILED    14205
+#define IDS_EXPLORERFOLDERBUSY            14206
+
 //#define CM_TEXTS_MAX                  18000    // maximal texts id
 
 #endif // __TEXTS_RH2
