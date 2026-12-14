@@ -299,7 +299,8 @@ bool IsExplorerFolderRequest(const COPYDATASTRUCT* data)
 bool QueueExplorerFolder(HWND window, const COPYDATASTRUCT& data)
 {
     const char* path = static_cast<const char*>(data.lpData);
-    if (path == NULL || data.cbData <= 1 || data.cbData > 2 * MAX_PATH || memchr(path, '\0', data.cbData) != path + data.cbData - 1)
+    if (path == NULL || data.cbData <= 1 || data.cbData > ExplorerFolderPayloadCapacity ||
+        memchr(path, '\0', data.cbData) != path + data.cbData - 1)
         return false;
     auto& requests = FolderRequests();
     if (requests.size() >= 128)

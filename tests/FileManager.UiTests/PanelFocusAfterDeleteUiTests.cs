@@ -125,15 +125,18 @@ public sealed class PanelFocusAfterDeleteUiTests : FileOperationUiTestBase
         // distinguishable from a real focused name, then let CM_CLIPCOPYNAME
         // overwrite it from the active panel.
         SeedClipboard(FocusProbeSentinel);
-        NativeCommands.Execute(NativeMainWindowHandle, NativeCommands.ClipCopyName);
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
-        while (DateTime.UtcNow < deadline)
+        do
         {
+            // Let the copy command finish before opening the clipboard to read it.
+            // If another process held it during the copy, retry the command without moving the caret.
+            NativeCommands.ExecuteSynchronously(NativeMainWindowHandle, NativeCommands.ClipCopyName);
             var text = TryReadClipboard();
             if (text != null && text != FocusProbeSentinel)
                 return text;
             Thread.Sleep(100);
         }
+        while (DateTime.UtcNow < deadline);
         return null;
     }
 
