@@ -133,6 +133,24 @@ begin
   end;
 end;
 
+// Restore the current Windows user's folder commands while the registered executable still exists.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+  ExePath: String;
+begin
+  if CurUninstallStep <> usUninstall then
+    Exit;
+  ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  if FileExists(ExePath) then
+  begin
+    if not Exec(ExePath, '--disable-explorer-replacement', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      RaiseException('Could not start File Manager to restore the previous folder handler.');
+    if ResultCode <> 0 then
+      RaiseException('Could not restore the previous folder handler. Turn off the default folder setting in File Manager and retry uninstalling.');
+  end;
+end;
+
 // Check if uninstalling while application is running
 function InitializeUninstall(): Boolean;
 begin

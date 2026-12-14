@@ -127,6 +127,9 @@ BEGIN
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,1,146,282,12
     CONTROL         "&Utrzymuj zmienne środowiskowe zaktualizowane do wartości systemowych",IDC_RELOADENVVARS,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,1,159,193,12
+    // Opcja zmienia skojarzenie folderów bieżącego użytkownika po zatwierdzeniu okna.
+    CONTROL         "Domyślnie otwieraj &foldery w File Managerze",IDC_EXPLORERREPLACEMENT,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,1,172,267,12
 END
 
 IDD_CFGPAGE_REGIONAL DIALOGEX 65, 18, 299, 231

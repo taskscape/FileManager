@@ -1974,5 +1974,8 @@ STRINGTABLE
  IDS_CLOSINGPLUGINRELEASING, "Closing plug-in ""%s"": running release callbacks..."
  IDS_CLOSINGSAVINGCONFIG, "Saving configuration data..."
  IDS_CLOSINGWAITINGFORDISKCACHE, "Waiting for the disk cache..."
+ // Report association and handoff failures instead of silently opening a second instance.
+ IDS_EXPLORERREGISTRATIONFAILED, "File Manager could not change how Windows opens folders for this account. Reopen General settings to check the current setting."
+ IDS_EXPLORERFOLDERBUSY, "The running File Manager could not accept this folder request. Try opening the folder again when File Manager is ready."
 }
 

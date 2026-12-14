@@ -3,6 +3,7 @@
 
 #include "precomp.h"
 #include "update_check.h"
+#include "explorer_replacement.h"
 #include "operation_journal.h"
 #include <time.h>
 // Use StrSafe for the bounded process command line built below.
@@ -1886,6 +1887,40 @@ static void ReportStartupInitializationFailure(const char* stage)
     LogUiTestDialog("RESULT", SALAMANDER_TEXT_VERSION, text, MB_OK | MB_ICONERROR, result);
 }
 
+enum class FolderStartup
+{
+    StartWindow,
+    HandedOff,
+    Failed
+};
+
+static FolderStartup RouteExplorerFolder(const char* path, CExplorerLaunchLock& launchLock)
+{
+    ReadOnlyOneInstanceSetting();
+    // Use the committed preference shared by all instances. An older window can still cache a previous setting.
+    if (!Configuration.OnlyOneInstance)
+    {
+        launchLock.Release(); // Multiple-instance starts need not wait for each other's windows.
+        return FolderStartup::StartWindow;
+    }
+    const auto started = CMonotonicClock::Now();
+    do
+    {
+        HWND window;
+        DWORD pid;
+        bool pending;
+        if (!TaskList.FindFolderReceiver(window, pid, pending))
+            return FolderStartup::Failed;
+        if (window != NULL)
+            return SendExplorerFolder(window, pid, path) ? FolderStartup::HandedOff : FolderStartup::Failed;
+        if (!pending)
+            return FolderStartup::StartWindow;
+        Sleep(100);
+    } while (!CMonotonicClock::HasElapsed(started, 30000, CMonotonicClock::Now()));
+    // A starting or closing single instance must not cause another window to be created on timeout.
+    return FolderStartup::Failed;
+}
+
 int WinMainBody(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR cmdLine, int cmdShow)
 {
     int myExitCode = 1;
@@ -1904,6 +1939,41 @@ int WinMainBody(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR cmdLine,
                     GetLastError());
         MessageBox(NULL, errorText, SALAMANDER_TEXT_VERSION, MB_OK | MB_ICONERROR);
         return myExitCode;
+    }
+
+    // Windows sends a literal Unicode shell target. Leave the legacy switches and their environment syntax intact.
+    std::wstring explorerFolder;
+    const ExplorerArgument explorerArgument = ReadExplorerArgument(explorerFolder);
+    char explorerPath[2 * MAX_PATH] = {};
+    char emptyCommand[] = "";
+    CExplorerLaunchLock explorerLaunchLock;
+    if (explorerArgument == ExplorerArgument::Disable)
+        return static_cast<int>(SetExplorerReplacement(false, true));
+    if (explorerArgument == ExplorerArgument::Invalid)
+    {
+        MessageBoxW(NULL, L"The Windows folder request is invalid.", L"File Manager", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    if (explorerArgument == ExplorerArgument::OpenFolder)
+    {
+        if (explorerFolder.starts_with(L"::") || explorerFolder.starts_with(L"shell:"))
+            return OpenWithWindowsExplorer(explorerFolder) ? 0 : 1;
+        if (explorerFolder.starts_with(L"\\\\?\\UNC\\"))
+            explorerFolder.replace(0, 8, L"\\\\");
+        else if (explorerFolder.starts_with(L"\\\\?\\"))
+            explorerFolder.erase(0, 4);
+        // The disk panel accepts absolute drive and UNC paths. Leave device and relative paths out of shell activation.
+        const wchar_t drive = explorerFolder.empty() ? 0 : (explorerFolder[0] | 0x20);
+        const bool drivePath = explorerFolder.size() >= 3 && drive >= L'a' && drive <= L'z' &&
+                               explorerFolder[1] == L':' && explorerFolder[2] == L'\\';
+        const bool uncPath = explorerFolder.starts_with(L"\\\\") && !explorerFolder.starts_with(L"\\\\.\\");
+        if ((!drivePath && !uncPath) ||
+            ConvertWideToUtf8(explorerFolder.c_str(), -1, explorerPath, _countof(explorerPath)) == 0)
+        {
+            MessageBoxW(NULL, L"File Manager cannot open the folder path supplied by Windows.", L"File Manager", MB_OK | MB_ICONERROR);
+            return 1;
+        }
+        cmdLine = emptyCommand;
     }
 
     // seed the random-number generator
@@ -2083,6 +2153,13 @@ int WinMainBody(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR cmdLine,
             DWORD err = GetLastError();
             TRACE_E("RegisterWindowMessage() failed for 'TaskbarButtonCreated'. Error:" << err);
         }
+    }
+
+    // The lock uses the integrity level, which is available after Windows version detection.
+    if (explorerArgument == ExplorerArgument::OpenFolder && !explorerLaunchLock.Acquire())
+    {
+        MessageBoxW(NULL, L"File Manager is busy opening another folder. Try opening the folder again.", L"File Manager", MB_OK | MB_ICONERROR);
+        goto EXIT_1;
     }
 
     // the global variables are set, we can initialize this mutex
@@ -2408,7 +2485,19 @@ FIND_NEW_SLG_FILE:
     }
 
     // if the user does not want more instances, only activate the previous one
-    if (!currentCfgDoesNotExist &&
+    if (explorerArgument == ExplorerArgument::OpenFolder)
+    {
+        const FolderStartup route = RouteExplorerFolder(explorerPath, explorerLaunchLock);
+        if (route != FolderStartup::StartWindow)
+        {
+            SplashScreenCloseIfExist();
+            if (route == FolderStartup::Failed)
+                SalMessageBox(NULL, LoadStr(IDS_EXPLORERFOLDERBUSY), SALAMANDER_TEXT_VERSION, MB_OK | MB_ICONERROR);
+            myExitCode = route == FolderStartup::HandedOff ? 0 : 1;
+            goto EXIT_3;
+        }
+    }
+    else if (!currentCfgDoesNotExist &&
         CheckOnlyOneInstance(&cmdLineParams))
     {
         SplashScreenCloseIfExist();
@@ -2680,7 +2769,12 @@ FIND_NEW_SLG_FILE:
                 else
                 {
                     if (!importCfgFromFileWasSkipped) // only if the application does not exit immediately (then it makes no sense)
+                    {
                         MainWindow->ApplyCommandLineParams(&cmdLineParams, setActivePanelAndPanelPaths);
+                        // Shell activation explicitly targets a disk folder, even when the previous panel was a plug-in.
+                        if (explorerArgument == ExplorerArgument::OpenFolder)
+                            MainWindow->GetActivePanel()->ChangePathToDisk(MainWindow->HWindow, explorerPath);
+                    }
 
                     // Run after LoadConfig succeeds or falls back: the previous call
                     // lived only in the missing-config branch, so a saved configuration
@@ -2769,6 +2863,13 @@ FIND_NEW_SLG_FILE:
                         MainWindow->DeleteOldConfigurations(deleteConfigurations, autoImportConfig, autoImportConfigFromKey,
                                                             doNotDeleteImportedCfg);
 
+                        if (explorerArgument == ExplorerArgument::OpenFolder)
+                        {
+                            // Publish a Shell-launched window before a startup recovery dialog enters a modal loop.
+                            TaskList.SetProcessState(PROCESS_STATE_RUNNING, MainWindow->HWindow);
+                            explorerLaunchLock.Release();
+                        }
+
                         // only first Salamander instance: check whether cleanup is needed
                         // TEMP of unnecessary disk-cache files (after crash or locking by another application
                         // files may remain in TEMP)
@@ -2818,8 +2919,10 @@ MENU_TEMPLATE_ITEM MsgBoxButtons[] =
                     MainWindow->LeftPanel->UserWorkedOnThisPath = TRUE;
                     MainWindow->RightPanel->UserWorkedOnThisPath = TRUE;
 
-                    // let the process list know we are running and have the main window (we can be activated for OnlyOneInstance)
-                    TaskList.SetProcessState(PROCESS_STATE_RUNNING, MainWindow->HWindow);
+
+                    // Normal launches keep their original activation readiness point.
+                    if (explorerArgument != ExplorerArgument::OpenFolder)
+                        TaskList.SetProcessState(PROCESS_STATE_RUNNING, MainWindow->HWindow);
 
                     // ask Salmon to check whether there are old bug reports on disk that should be sent
                     SalmonCheckBugs();
@@ -2958,6 +3061,17 @@ MENU_TEMPLATE_ITEM MsgBoxButtons[] =
                                         SendMessage(MainWindow->HWindow, WM_USER_SHOWWINDOW, 0, 0);
                                         MainWindow->ApplyCommandLineParams(&paramsCopy);
                                     }
+                                }
+
+                                // Accepted shell requests wait for normal navigation, including during modal dialogs.
+                                std::string folderRequest;
+                                if (!SalamanderBusy && TakeExplorerFolder(folderRequest))
+                                {
+                                    SendMessage(MainWindow->HWindow, WM_USER_SHOWWINDOW, 0, 0);
+                                    MainWindow->GetActivePanel()->ChangePathToDisk(MainWindow->HWindow, folderRequest.c_str());
+                                    SalamanderBusy = FALSE;
+                                    CannotCloseSalMainWnd = FALSE;
+                                    goto TEST_IDLE;
                                 }
 
                                 // make sure we escape from removed drives onto a fixed drive (after ejecting a device - USB flash drive, etc.)

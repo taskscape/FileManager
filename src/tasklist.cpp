@@ -610,6 +610,37 @@ BOOL CTaskList::FireEvent(DWORD todo, DWORD pid, BOOL* timeouted)
     return FALSE;
 }
 
+bool CTaskList::FindFolderReceiver(HWND& window, DWORD& pid, bool& pending)
+{
+    window = NULL;
+    pid = 0;
+    pending = false;
+    if (!OK)
+        return false;
+    const DWORD wait = WaitForSingleObject(FMOMutex, TASKLIST_TODO_TIMEOUT);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED)
+        return false;
+
+    const CProcessListItem caller;
+    for (DWORD i = 0; i < ProcessList->ItemsCount; ++i)
+    {
+        const auto& item = ProcessList->Items[i];
+        // Keep Explorer launches in the same user and integrity group as existing activation.
+        if (item.PID == caller.PID || item.IntegrityLevel != caller.IntegrityLevel ||
+            memcmp(item.SID_MD5, caller.SID_MD5, sizeof(caller.SID_MD5)) != 0)
+            continue;
+        if (item.ProcessState == PROCESS_STATE_RUNNING && item.HMainWindow != 0)
+        {
+            window = reinterpret_cast<HWND>(static_cast<UINT_PTR>(item.HMainWindow));
+            pid = item.PID;
+            break;
+        }
+        pending = true;
+    }
+    ReleaseMutex(FMOMutex);
+    return true;
+}
+
 BOOL CTaskList::ActivateRunningInstance(const CCommandLineParams* cmdLineParams, BOOL* timeouted)
 {
     if (timeouted != NULL)

@@ -1954,4 +1954,7 @@ STRINGTABLE
  IDS_CLOSINGPLUGINRELEASING, "Zamykanie wtyczki ""%s"": wykonywanie wywołań zwalniających..."
  IDS_CLOSINGSAVINGCONFIG, "Zapisywanie danych konfiguracji..."
  IDS_CLOSINGWAITINGFORDISKCACHE, "Oczekiwanie na pamięć podręczną dysku..."
+ // Błędy skojarzenia i przekazania folderu wymagają informacji dla użytkownika.
+ IDS_EXPLORERREGISTRATIONFAILED, "Nie udało się zmienić sposobu otwierania folderów przez system Windows dla tego konta. Otwórz ponownie ustawienia ogólne, aby sprawdzić bieżące ustawienie."
+ IDS_EXPLORERFOLDERBUSY, "Uruchomiony File Manager nie przyjął żądania otwarcia folderu. Spróbuj ponownie, gdy program będzie gotowy."
 }
