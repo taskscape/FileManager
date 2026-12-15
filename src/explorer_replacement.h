@@ -34,6 +34,8 @@ public:
     void Release();
 };
 
+// Keep the existing terminated UTF-8 limit for both local startup and WM_COPYDATA.
+inline constexpr DWORD ExplorerFolderPayloadCapacity = 2 * MAX_PATH;
 bool SendExplorerFolder(HWND window, DWORD pid, const char* path);
 bool IsExplorerFolderRequest(const COPYDATASTRUCT* data);
 bool QueueExplorerFolder(HWND window, const COPYDATASTRUCT& data);

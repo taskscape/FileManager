@@ -49,8 +49,6 @@ internal static class NativeCommands
     internal const int SortByExtension = 701;
     internal const int SortByTime = 702;
     internal const int SortBySize = 703;
-    // CM_CLIPCOPYNAME copies the focused panel item's name to the clipboard, so tests can probe the caret.
-    internal const int ClipCopyName = 710;
     internal const int ChangeCase = 747;
     internal const int ChangeAttributes = 748;
     internal const int ConvertFiles = 814;

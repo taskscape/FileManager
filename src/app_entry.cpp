@@ -5,6 +5,8 @@
 #include "update_check.h"
 #include "explorer_replacement.h"
 #include "operation_journal.h"
+#include "common/wide_path.h"
+#include <memory>
 #include <time.h>
 // Use StrSafe for the bounded process command line built below.
 #include <strsafe.h>
@@ -1944,7 +1946,7 @@ int WinMainBody(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR cmdLine,
     // Windows sends a literal Unicode shell target. Leave the legacy switches and their environment syntax intact.
     std::wstring explorerFolder;
     const ExplorerArgument explorerArgument = ReadExplorerArgument(explorerFolder);
-    char explorerPath[2 * MAX_PATH] = {};
+    std::unique_ptr<char, decltype(&free)> explorerPath(nullptr, free);
     char emptyCommand[] = "";
     CExplorerLaunchLock explorerLaunchLock;
     if (explorerArgument == ExplorerArgument::Disable)
@@ -1967,8 +1969,10 @@ int WinMainBody(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, LPSTR cmdLine,
         const bool drivePath = explorerFolder.size() >= 3 && drive >= L'a' && drive <= L'z' &&
                                explorerFolder[1] == L':' && explorerFolder[2] == L'\\';
         const bool uncPath = explorerFolder.starts_with(L"\\\\") && !explorerFolder.starts_with(L"\\\\.\\");
-        if ((!drivePath && !uncPath) ||
-            ConvertWideToUtf8(explorerFolder.c_str(), -1, explorerPath, _countof(explorerPath)) == 0)
+        // Convert the full folder spelling before enforcing the payload limit shared by both launch routes.
+        if (drivePath || uncPath)
+            explorerPath.reset(CPathW(explorerFolder.c_str()).ToUtf8Alloc());
+        if (!explorerPath || explorerPath.get()[0] == '\0' || strlen(explorerPath.get()) >= ExplorerFolderPayloadCapacity)
         {
             MessageBoxW(NULL, L"File Manager cannot open the folder path supplied by Windows.", L"File Manager", MB_OK | MB_ICONERROR);
             return 1;
@@ -2487,7 +2491,7 @@ FIND_NEW_SLG_FILE:
     // if the user does not want more instances, only activate the previous one
     if (explorerArgument == ExplorerArgument::OpenFolder)
     {
-        const FolderStartup route = RouteExplorerFolder(explorerPath, explorerLaunchLock);
+        const FolderStartup route = RouteExplorerFolder(explorerPath.get(), explorerLaunchLock);
         if (route != FolderStartup::StartWindow)
         {
             SplashScreenCloseIfExist();
@@ -2773,7 +2777,7 @@ FIND_NEW_SLG_FILE:
                         MainWindow->ApplyCommandLineParams(&cmdLineParams, setActivePanelAndPanelPaths);
                         // Shell activation explicitly targets a disk folder, even when the previous panel was a plug-in.
                         if (explorerArgument == ExplorerArgument::OpenFolder)
-                            MainWindow->GetActivePanel()->ChangePathToDisk(MainWindow->HWindow, explorerPath);
+                            MainWindow->GetActivePanel()->ChangePathToDisk(MainWindow->HWindow, explorerPath.get());
                     }
 
                     // Run after LoadConfig succeeds or falls back: the previous call

@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using FileManager.UiTests.Infrastructure;
 using NUnit.Framework;
 
@@ -13,21 +12,8 @@ namespace FileManager.UiTests;
 public sealed class PanelFocusAfterDeleteUiTests : FileOperationUiTestBase
 {
     private const string SortDirectory = "sort-focus";
-    private const string FocusProbeSentinel = "filemanager-focus-probe-sentinel";
     // Matches the settle delay the shared delete/copy fixtures use after each native panel gesture.
     private const int SettleMilliseconds = 750;
-
-    private static void WaitFor(Func<bool> condition, string failure, int timeoutMilliseconds = 30_000)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(timeoutMilliseconds);
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition())
-                return;
-            Thread.Sleep(100);
-        }
-        Assert.Fail(failure);
-    }
 
     protected override void SeedWorkspaceBeforeFileManagerStart(FileOperationWorkspace workspace)
     {
@@ -119,62 +105,19 @@ public sealed class PanelFocusAfterDeleteUiTests : FileOperationUiTestBase
             "Change Directory did not enter the seeded sort-focus folder.");
     }
 
-    private string? ProbeFocusedPanelName()
+    private string ProbeFocusedPanelName()
     {
-        // Seed the clipboard with a sentinel so a failed or skipped copy is
-        // distinguishable from a real focused name, then let CM_CLIPCOPYNAME
-        // overwrite it from the active panel.
-        SeedClipboard(FocusProbeSentinel);
-        NativeCommands.Execute(NativeMainWindowHandle, NativeCommands.ClipCopyName);
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
-        while (DateTime.UtcNow < deadline)
-        {
-            var text = TryReadClipboard();
-            if (text != null && text != FocusProbeSentinel)
-                return text;
-            Thread.Sleep(100);
-        }
-        return null;
-    }
-
-    private void SeedClipboard(string text)
-    {
-        WaitFor(() => OpenClipboard(NativeMainWindowHandle), "Cannot seed the clipboard.");
+        // Rename pre-fills the name at the caret. Cancel without changing it so the
+        // probe observes the focused item without depending on the shared clipboard.
+        NativeCommands.Execute(NativeMainWindowHandle, NativeCommands.RenameFile);
+        var dialog = WaitForOperationDialog(NativeCommands.RenameFile);
         try
         {
-            var memory = GlobalAlloc(2 /* GMEM_MOVEABLE */, (nuint)((text.Length + 1) * 2));
-            Assert.That(memory, Is.Not.EqualTo(0));
-            var pointer = GlobalLock(memory);
-            Marshal.Copy((text + '\0').ToCharArray(), 0, pointer, text.Length + 1);
-            GlobalUnlock(memory);
-            Assert.That(EmptyClipboard(), Is.True);
-            Assert.That(SetClipboardData(13 /* CF_UNICODETEXT */, memory), Is.Not.EqualTo(0));
+            return NativeCommands.GetOperationPath(dialog.Properties.NativeWindowHandle.Value);
         }
-        finally { CloseClipboard(); }
-    }
-
-    private static string? TryReadClipboard()
-    {
-        if (!OpenClipboard(0))
-            return null;
-        try
+        finally
         {
-            var memory = GetClipboardData(13 /* CF_UNICODETEXT */);
-            if (memory == 0)
-                return null;
-            var pointer = GlobalLock(memory);
-            try { return Marshal.PtrToStringUni(pointer); }
-            finally { if (pointer != 0) GlobalUnlock(memory); }
+            CloseDialog(dialog, commit: false);
         }
-        finally { CloseClipboard(); }
     }
-
-    [DllImport("user32.dll")] private static extern bool OpenClipboard(nint owner);
-    [DllImport("user32.dll")] private static extern bool CloseClipboard();
-    [DllImport("user32.dll")] private static extern bool EmptyClipboard();
-    [DllImport("user32.dll")] private static extern nint GetClipboardData(uint format);
-    [DllImport("user32.dll")] private static extern nint SetClipboardData(uint format, nint memory);
-    [DllImport("kernel32.dll")] private static extern nint GlobalAlloc(uint flags, nuint bytes);
-    [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint memory);
-    [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(nint memory);
 }
