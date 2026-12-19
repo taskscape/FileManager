@@ -133,11 +133,10 @@ function Invoke-AutomatedCheck {
     }
 
     try {
+        # A check that only uses PowerShell must not inherit a preceding native command's failure.
+        $global:LASTEXITCODE = 0
         & $Action
-        $exitCode = $LASTEXITCODE
-        if ($null -eq $exitCode) {
-            $exitCode = 0
-        }
+        $exitCode = $global:LASTEXITCODE
 
         if ($exitCode -ne 0) {
             $failures.Add($Name)
@@ -744,9 +743,7 @@ function Invoke-ReleasePipelinePackaging {
     $buildInstallerAction = {
         # The local release gate delegates the entire CI Build Installer job to the same script.
         & $buildInstallerScript -BuildDirectory $BuildDirectory -InstallerStagingDirectory $stagingDirectory -BuildNumber $ReleaseBuildNumber -PlatformToolset $Toolset -MaxBuildNodes $MaxBuildNodes
-        if ($LASTEXITCODE -ne 0) {
-            throw "The Build Installer pass failed with exit code $LASTEXITCODE."
-        }
+        # The shared build script throws on failure. The check runner reads the live native exit code.
     }.GetNewClosure()
     [void](Invoke-ReleasePipelineCheck -Name 'Build Installer (x64 Release)' -Action $buildInstallerAction)
 }
@@ -1293,9 +1290,7 @@ $networkFixtureAction = {
     # coverage visible when the destructive UI suite must be skipped.
     & $dotnet.Source test $testProject --filter 'FullyQualifiedName~DeterministicNetworkFixtureTests' `
         --logger 'console;verbosity=minimal'
-    if ($LASTEXITCODE -ne 0) {
-        throw "The deterministic network fixture tests failed with exit code $LASTEXITCODE."
-    }
+    # Invoke-AutomatedCheck reads the live exit code instead of the snapshot captured by this closure.
 }.GetNewClosure()
 Invoke-AutomatedCheck -Name 'Deterministic FTP/FTPS/HTTP fixture tests' -Action $networkFixtureAction
 
@@ -1331,7 +1326,8 @@ $nunitAction = {
         }
         $nunitArguments += @('--', 'NUnit.NumberOfTestWorkers=0')
         & $dotnet.Source @nunitArguments
-        $dotnetExitCode = $LASTEXITCODE
+        # GetNewClosure captures a local copy of LASTEXITCODE before dotnet runs.
+        $dotnetExitCode = $global:LASTEXITCODE
         if ($dotnetExitCode -ne 0) {
             throw "The complete NUnit project failed with exit code $dotnetExitCode."
         }

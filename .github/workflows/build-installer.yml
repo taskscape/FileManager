@@ -102,7 +102,8 @@ jobs:
         shell: pwsh
         # The self-hosted runner must provide .NET 10; runtests validates that prerequisite before its own build/test work.
         # Exclude manifest quarantines and the credentialed external FTPS smoke test; Application Verifier remains an instrumented nightly diagnostic lane.
-        run: .\scripts\runtests.ps1 -NoReleasePipeline -BaseCommit $env:RELEASE_BASE_COMMIT -SqliteDll $env:SQLITE_TEST_DLL -FailOnSkipped -SkipLockVerifier -NUnitFilter 'TestCategory!=Quarantined&TestCategory!=LiveFtp' -PlatformToolset v145 -NUnitTrxPath $env:RUNNER_TEMP\runtests-v145.trx
+        # The test runner must use the same node budget as the staged Debug build and local release-parity run.
+        run: .\scripts\runtests.ps1 -NoReleasePipeline -BaseCommit $env:RELEASE_BASE_COMMIT -SqliteDll $env:SQLITE_TEST_DLL -FailOnSkipped -SkipLockVerifier -NUnitFilter 'TestCategory!=Quarantined&TestCategory!=LiveFtp' -PlatformToolset v145 -MaxBuildNodes $env:MSBUILD_NODE_COUNT -NUnitTrxPath $env:RUNNER_TEMP\runtests-v145.trx
 
       - name: Upload v145 complete UI results
         if: always()

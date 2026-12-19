@@ -88,8 +88,12 @@ Source: "{#SourcePath}\convert\centeuro\*"; DestDir: "{app}\convert\centeuro"; F
 Source: "{#SourcePath}\convert\cyrillic\*"; DestDir: "{app}\convert\cyrillic"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#SourcePath}\convert\westeuro\*"; DestDir: "{app}\convert\westeuro"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
-; Plugins - each plugin in its own directory with optional language files
-Source: "{#SourcePath}\plugins\*"; DestDir: "{app}\plugins"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; Keep the DemoPlug SDK sample out of the installer even when it is present in staging.
+Source: "{#SourcePath}\plugins\*"; DestDir: "{app}\plugins"; Excludes: "\demoplug"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+
+[InstallDelete]
+; Remove the retired DemoPlug payload and its language files during an in-place upgrade.
+Type: filesandordirs; Name: "{app}\plugins\demoplug"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

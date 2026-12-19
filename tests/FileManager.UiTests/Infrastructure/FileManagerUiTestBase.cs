@@ -597,37 +597,39 @@ public abstract class FileManagerUiTestBase
             TrackCrashReporters(reportersBeforeLaunch);
             // UIA's application view can omit a modal Win32 error window, so acknowledge the known open-source plug-in notice natively.
             NativeCommands.DismissKnownStartupErrorDialogs(Application.ProcessId);
-            var windows = Application.GetAllTopLevelWindows(Automation);
-            Window? languageDialog = null;
-            foreach (var window in windows)
+            // A startup modal can time out desktop-wide UIA enumeration before the main window exists.
+            nint languageDialog = 0;
+            foreach (var windowHandle in NativeCommands.GetTopLevelWindows(Application.ProcessId))
             {
-                try
+                var className = NativeCommands.GetWindowClass(windowHandle);
+                if (string.Equals(className, "SalamanderMainWindowVer25", StringComparison.Ordinal))
                 {
-                    if (string.Equals(window.Properties.ClassName.ValueOrDefault, "SalamanderMainWindowVer25", StringComparison.Ordinal))
-                    {
-                        // Ordinary fixtures wait for an interactive owner; recovery fixtures explicitly opt into its disabled state.
-                        if (window.IsEnabled || AllowDisabledMainWindowDuringStartup)
-                        {
-                            NativeMainWindowHandle = window.Properties.NativeWindowHandle.Value;
-                            return window;
-                        }
+                    // Ordinary fixtures wait for an interactive owner; recovery fixtures explicitly opt into its disabled state.
+                    if (!AllowDisabledMainWindowDuringStartup && !NativeCommands.IsWindowEnabledWindow(windowHandle))
                         continue;
+
+                    try
+                    {
+                        var window = Automation.FromHandle(windowHandle).AsWindow();
+                        NativeMainWindowHandle = windowHandle;
+                        return window;
                     }
-
-                    if (string.Equals(window.Properties.ClassName.ValueOrDefault, "#32770", StringComparison.Ordinal) &&
-                        string.Equals(window.Title, "File Manager", StringComparison.Ordinal))
-                        languageDialog = window;
-
+                    catch (Exception ex) when (ex is ElementNotAvailableException || ex is COMException || ex is TimeoutException)
+                    {
+                        // The native window can be visible before its provider is ready or just as the process exits.
+                    }
                 }
-                catch (COMException)
+                else if (string.Equals(className, "#32770", StringComparison.Ordinal) &&
+                         string.Equals(NativeCommands.GetWindowTitle(windowHandle), "File Manager", StringComparison.Ordinal) &&
+                         NativeCommands.HasDialogControl(windowHandle, NativeCommands.StartupLanguageList))
                 {
-                    // Restart/fault-injection tests can enumerate a window after its UIA provider has gone stale.
+                    languageDialog = windowHandle;
                 }
             }
-            if (languageDialog is not null)
+            if (languageDialog != 0)
             {
                 // A fresh test registry deliberately prompts for its bundled default language before creating the versioned main window.
-                NativeCommands.AcceptStartupLanguage(languageDialog.Properties.NativeWindowHandle.Value);
+                NativeCommands.AcceptStartupLanguage(languageDialog);
             }
 
             Thread.Sleep(100);

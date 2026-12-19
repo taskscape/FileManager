@@ -5,37 +5,28 @@
       "fullyQualifiedName": "FileManager.UiTests.AlternateDataStreamsUnsupportedTargetUiTests.Cross_volume_move_to_an_ADS_unsupported_target_keeps_the_source_when_metadata_loss_is_declined",
       "sourceFile": "tests/FileManager.UiTests/AlternateDataStreamsUnsupportedTargetUiTests.cs",
       "testName": "Cross_volume_move_to_an_ADS_unsupported_target_keeps_the_source_when_metadata_loss_is_declined",
-      "reason": "Reviewed 2026-11-26: monitor run 45823982621 still skipped this case because a distinct writable D: volume is unavailable. The selection hardening against the original ads-overwrite.txt collision remains unverified; retain quarantine pending a suitable second volume.",
+      "reason": "Reviewed 2026-12-19: the monitor still skipped this case because a distinct writable D: volume was unavailable. Retain the quarantine until the selection fix can be exercised on suitable media.",
       "owner": "FileManager maintainers",
-      "trackingReference": "https://github.com/taskscape/FileManager/actions/runs/45823982621",
-      "expiresOn": "2026-12-24"
+      "trackingReference": "https://github.com/taskscape/FileManager/actions/runs/50470755880",
+      "expiresOn": "2027-01-16"
     },
     {
       "fullyQualifiedName": "FileManager.UiTests.LifecycleLeakUiTests.Repeated_clean_startup_and_shutdown_does_not_accumulate_process_resources",
       "sourceFile": "tests/FileManager.UiTests/LifecycleLeakUiTests.cs",
       "testName": "Repeated_clean_startup_and_shutdown_does_not_accumulate_process_resources",
-      "reason": "Reviewed 2026-11-26: this case passed in monitor run 45823982621. One passing run does not resolve the previously observed runner-specific failures (6 of 12 runs, handle spreads 109-256 against the 32-handle budget); retain quarantine pending repeated-run calibration or a product fix.",
+      "reason": "Reviewed 2026-12-19: recent monitor runs passed, but the prior runner-specific 32-handle warm-start failures (6 of 12 runs, spreads 109-256) still have no verified cause or fix. Keep the existing budget and review with more monitor evidence.",
       "owner": "FileManager maintainers",
-      "trackingReference": "https://github.com/taskscape/FileManager/actions/runs/45823982621",
-      "expiresOn": "2026-12-24"
+      "trackingReference": "https://github.com/taskscape/FileManager/actions/runs/36115682581",
+      "expiresOn": "2027-01-16"
     },
     {
       "fullyQualifiedName": "FileManager.UiTests.ConfigurationPayloadFailureUiTests.A_returned_payload_error_retains_the_previous_snapshot_and_allows_a_later_retry",
       "sourceFile": "tests/FileManager.UiTests/ConfigurationPayloadFailureUiTests.cs",
       "testName": "A_returned_payload_error_retains_the_previous_snapshot_and_allows_a_later_retry",
-      "reason": "Reviewed 2026-11-26: all four parameterized cases passed in monitor run 45823982621. The earlier active-generation timing failure (run 35201453024 and one of twenty local executions) has no verified fix; retain quarantine pending repeated-run evidence or a synchronization fix.",
+      "reason": "Reviewed 2026-12-19: this case still failed the active-generation assertion after an injected payload error in each of the December 17-19 monitor runs. Retain the quarantine pending a synchronization fix.",
       "owner": "FileManager maintainers",
-      "trackingReference": "https://github.com/taskscape/FileManager/actions/runs/45823982621",
-      "expiresOn": "2026-12-24"
-    },
-    {
-      "fullyQualifiedName": "FileManager.UiTests.DeterministicNetworkFixtureTests.ProductFtpControlConnectionTests.Quick_connect_consumes_a_fragmented_greeting_before_the_fixture_disconnects",
-      "sourceFile": "tests/FileManager.UiTests/DeterministicNetworkFixtureTests.cs",
-      "testName": "Quick_connect_consumes_a_fragmented_greeting_before_the_fixture_disconnects",
-      "reason": "Observed 2026-12-05: a local release-parity run failed this case with 'FTP connect dialog did not expose its host-address field' (hostBox null in ConnectFtpServer), a connect-dialog element-lookup race. The same test passed in that run's focused DeterministicNetworkFixtureTests check and on an authoritative single-test rerun, so the failure is a timing flake, not a product regression. Retain quarantine pending a synchronization fix in the dialog lookup or repeated-run evidence.",
-      "owner": "FileManager maintainers",
-      "trackingReference": "https://github.com/taskscape/FileManager/issues/63",
-      "expiresOn": "2027-01-05"
+      "trackingReference": "https://github.com/taskscape/FileManager/actions/runs/50470755880",
+      "expiresOn": "2027-01-16"
     }
   ]
 }

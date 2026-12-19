@@ -245,10 +245,13 @@ public sealed class HandoffUiTests : FileOperationUiTestBase
         // Creating the first file focused it inside .handoff, so the second default would nest; aim at the same file explicitly.
         NativeCommands.SetDialogControlText(second, IdcNewSpecPath, target);
         NativeCommands.PostDialogButtonClick(second, IdOk);
-        var refusal = WaitForTopLevel(handle => handle != second && !NativeCommands.HasDialogControl(handle, IdcTemplates) &&
-                                                (NativeCommands.HasDialogButton(handle, IdOk) || NativeCommands.HasDialogButton(handle, IdCancel)),
+        // Match the overwrite refusal itself so a different validation error cannot satisfy the test.
+        var refusal = WaitForTopLevel(handle => handle != second &&
+                                                NativeCommands.GetDialogText(handle).Contains(
+                                                    "The file already exists and was not changed:", StringComparison.Ordinal),
                                       30_000, "Creating over an existing file did not report a refusal.");
-        NativeCommands.PostDialogButtonClick(refusal, NativeCommands.HasDialogButton(refusal, IdOk) ? IdOk : IdCancel);
+        // The native message box handles these commands directly even if its button cannot take focus yet.
+        NativeCommands.Execute(refusal, NativeCommands.HasDialogButton(refusal, IdOk) ? IdOk : IdCancel);
         WaitUntilNativeWindowClosed(refusal);
         NativeCommands.PostDialogButtonClick(second, IdCancel);
         WaitUntilNativeWindowClosed(second);

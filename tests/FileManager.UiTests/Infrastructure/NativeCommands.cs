@@ -66,6 +66,8 @@ internal static class NativeCommands
     internal const int PackerCombo = 511;
     internal const int PackMoveFiles = 512;
     internal const int UnpackDeleteArchive = 6210;
+    // IDC_SLG_LIST distinguishes the startup language picker from same-caption error dialogs.
+    internal const int StartupLanguageList = 1031;
     internal const int UpperCaseRadio = 544;
     internal const int ReadOnlyAttribute = 244;
     internal const int CompressedAttribute = 246;
@@ -1038,7 +1040,8 @@ internal static class NativeCommands
                ((long)GetWindowLongPtr(controlHandle, GwlStyle) & EsPassword) != 0;
     }
 
-    private static string GetWindowClass(nint windowHandle)
+    // Startup discovery can identify a window before its UI Automation provider is responsive.
+    internal static string GetWindowClass(nint windowHandle)
     {
         var classBuffer = new char[256];
         GetClassName(windowHandle, classBuffer, classBuffer.Length);
