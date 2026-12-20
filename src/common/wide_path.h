@@ -693,6 +693,9 @@ private:
         }
         Buffer = newBuf;
         Capacity = newCap;
+        // CStr() is consumed as a NUL-terminated string even when Length is 0.
+        if (Length == 0)
+            Buffer[0] = L'\0';
         return TRUE;
     }
 

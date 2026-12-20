@@ -822,6 +822,11 @@ void CPluginInterface::LoadConfiguration(HWND parent, HKEY regKey, CSalamanderRe
         registry->GetValue(regKey, CONFIG_SIMPLELSTCOLWIDTH, REG_DWORD,
                            &CSimpleListPluginDataInterface::ListingColumnWidth, sizeof(DWORD));
     }
+    else
+    {
+        // Default-profile loads skip the registry branch that normally resets this path.
+        FTPMetricsOutputDir.Clear();
+    }
 
     // After the stored configuration (if any) is loaded, an isolated test profile
     // may append a throwaway loopback FTP bookmark for the headless automation

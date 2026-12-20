@@ -2021,13 +2021,15 @@ BOOL CSalamanderPluginEntry::SetBasicPluginData(const char* pluginName, DWORD fu
     char* s = DupStr(pluginName);
     if (s != NULL)
     {
-        free(Plugin->Name);
+        // Plug-in workers started before this call may still format the previous
+        // Name/Version through CSalamanderDebug; keep those buffers until destruction.
+        Plugin->PreviousName = Plugin->Name;
         Plugin->Name = s;
     }
     s = DupStr(version);
     if (s != NULL)
     {
-        free(Plugin->Version);
+        Plugin->PreviousVersion = Plugin->Version;
         Plugin->Version = s;
     }
     Plugin->SalamanderDebug.Init(Plugin->DLLName, Plugin->Version);
@@ -2424,8 +2426,10 @@ CPluginData::CPluginData(const char* name, const char* dllName, BOOL supportPane
     DLL = NULL;
     BuiltForVersion = 0;
     Name = DupStr(name);
+    PreviousName = NULL;
     DLLName = DupStr(dllName);
     Version = DupStr(version);
+    PreviousVersion = NULL;
     Copyright = DupStr(copyright);
     Extensions = DupStr(extensions);
     Description = DupStr(description);
@@ -2539,10 +2543,14 @@ CPluginData::~CPluginData()
     }
     if (Name != NULL)
         free(Name);
+    if (PreviousName != NULL)
+        free(PreviousName);
     if (DLLName != NULL)
         free(DLLName);
     if (Version != NULL)
         free(Version);
+    if (PreviousVersion != NULL)
+        free(PreviousVersion);
     if (Copyright != NULL)
         free(Copyright);
     if (Extensions != NULL)
@@ -2597,23 +2605,22 @@ BOOL CPluginData::InitDLL(HWND parent, BOOL quiet, BOOL waitCursor, BOOL showUns
     struct CPluginLoadLogScope
     {
         BOOL Enabled;
-        const char* DllName;
-        const char* PluginName;
-        const HINSTANCE* DllHandle;
+        const CPluginData& Plugin;
 
-        CPluginLoadLogScope(BOOL enabled, const char* dllName, const char* pluginName, const HINSTANCE* dllHandle)
-            : Enabled(enabled), DllName(dllName), PluginName(pluginName), DllHandle(dllHandle)
+        CPluginLoadLogScope(BOOL enabled, const CPluginData& plugin)
+            : Enabled(enabled), Plugin(plugin)
         {
             if (Enabled)
-                ExecLogPluginLoadStart(DllName, PluginName);
+                ExecLogPluginLoadStart(Plugin.DLLName, Plugin.Name);
         }
 
         ~CPluginLoadLogScope()
         {
+            // Read the live strings: SetBasicPluginData frees and replaces Name during InitDLL.
             if (Enabled)
-                ExecLogPluginLoadResult(DllName, PluginName, DllHandle != NULL && *DllHandle != NULL);
+                ExecLogPluginLoadResult(Plugin.DLLName, Plugin.Name, Plugin.DLL != NULL);
         }
-    } loadLogScope(shouldLogLoad, DLLName, Name, &DLL);
+    } loadLogScope(shouldLogLoad, *this);
 
 #ifdef _WIN64 // FIXME_X64_WINSCP - this probably needs a different solution... (ignoring missing WinSCP in the x64 version of Salamander)
     const char* pluginNameEN;

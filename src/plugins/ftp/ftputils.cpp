@@ -1702,7 +1702,8 @@ BOOL FTPGetDirectoryFromReply(const char* reply, int replySize, char* dirBuf, in
     }
     BOOL ok = FALSE;
     const char* end = reply + replySize;
-    const char* s = reply + 4;
+    // ReadFTPReply returns a length-delimited slice that is not NUL-terminated, so stay inside replySize.
+    const char* s = replySize > 4 ? reply + 4 : end;
 
     // rfc 959 format: 257<space>"<directory-name>"<space><commentary>
     // VxWorks FTP server returns: 257 Current directory is "mars:"
@@ -1714,10 +1715,28 @@ BOOL FTPGetDirectoryFromReply(const char* reply, int replySize, char* dirBuf, in
 
     while (s < end && *s != '"' && *s != '\'')
         s++;
-    if (*s == '\'') // German AIX
+    if (s < end && *s == '\'') // German AIX
     {
-        const char* lastQuote = strrchr(s + 1, '\'');
-        if (lastQuote != NULL && strchr(lastQuote, '"') == NULL)
+        const char* lastQuote = NULL;
+        const char* p;
+        for (p = s + 1; p < end; p++)
+        {
+            if (*p == '\'')
+                lastQuote = p;
+        }
+        BOOL quoteAfterLast = FALSE;
+        if (lastQuote != NULL)
+        {
+            for (p = lastQuote; p < end; p++)
+            {
+                if (*p == '"')
+                {
+                    quoteAfterLast = TRUE;
+                    break;
+                }
+            }
+        }
+        if (lastQuote != NULL && !quoteAfterLast)
         {
             int len = (int)(lastQuote - (s + 1));
             if (len >= dirBufSize)
@@ -1756,7 +1775,8 @@ BOOL FTPGetDirectoryFromReply(const char* reply, int replySize, char* dirBuf, in
 
 BOOL FTPGetIPAndPortFromReply(const char* reply, int replySize, DWORD* ip, unsigned short* port)
 {
-    CALL_STACK_MESSAGE3("FTPGetIPAndPortFromReply(%s, %d, ,)", reply, replySize);
+    // ReadFTPReply slices are length-delimited and may lack a trailing NUL, so the call-stack log must not use %s.
+    CALL_STACK_MESSAGE2("FTPGetIPAndPortFromReply(, %d, ,)", replySize);
 
     const char* end = reply + (replySize == -1 ? strlen(reply) : replySize);
     const char* s = reply + 4;

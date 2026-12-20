@@ -138,6 +138,7 @@ void GetFutureTime(SYSTEMTIME* tgtTime, DWORD days);
 BOOL LoadScripDataFromFile(const char* fileName);
 HANDLE StartDownloadThread(BOOL firstLoadAfterInstall); // returns the thread handle or NULL
 void CancelDownloadThread(); // signals the download token and closes the active WinINet handle
+void ShutdownDownloadHandleLock(); // deletes the lazily created WinINet handle lock before unload
 
 // log output
 void ModulesCreateLog(BOOL* moduleWasFound, BOOL rereadModules);

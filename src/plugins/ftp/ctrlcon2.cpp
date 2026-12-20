@@ -563,7 +563,8 @@ int CControlConnectionSocket::GetLogUID()
 
 BOOL CControlConnectionSocket::LogMessage(const char* str, int len, BOOL addTimeToLog)
 {
-    CALL_STACK_MESSAGE4("CControlConnectionSocket::LogMessage(%s, %d, %d)", str, len, addTimeToLog);
+    // Log callers may pass a counted buffer, so the call-stack text must not treat str as a C string.
+    CALL_STACK_MESSAGE3("CControlConnectionSocket::LogMessage(, %d, %d)", len, addTimeToLog);
     HANDLES(EnterCriticalSection(&SocketCritSect));
     int logUID = LogUID;
     HANDLES(LeaveCriticalSection(&SocketCritSect));

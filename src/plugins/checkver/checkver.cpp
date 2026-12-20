@@ -76,6 +76,8 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
         // therefore TRACE must not be called here
         //TRACE_I("CheckVer DLL_PROCESS_DETACH");
         DeleteCriticalSection(&MainDialogIDSection);
+        // The download lock is created lazily and must not remain initialized across FreeLibrary.
+        ShutdownDownloadHandleLock();
         if (HModulesEnumDone != NULL)
             CloseHandle(HModulesEnumDone);
         SalGeneral = NULL;
@@ -223,6 +225,8 @@ BOOL CPluginInterface::Release(HWND parent, BOOL force)
                 IncMainDialogID(); // detach the running session - it will not send anything else and
                                    // will finish as soon as possible
                 CancelDownloadThread(); // release WinINet waits before the plug-in can unload
+                // The worker still enters DownloadHandleLock until it observes cancellation and exits.
+                WaitForSingleObject(HDownloadThread, INFINITE);
                 CloseHandle(HDownloadThread);
                 HDownloadThread = NULL;
                 ModulesCleanup();
@@ -255,6 +259,8 @@ BOOL CPluginInterface::Release(HWND parent, BOOL force)
 
         DestroyFilters();
         UnregisterLogClass();
+        // Release the download lock here as well so a later FreeLibrary cannot trip Locks verifier.
+        ShutdownDownloadHandleLock();
     }
     PluginIsReleased = FALSE;
     return ret;

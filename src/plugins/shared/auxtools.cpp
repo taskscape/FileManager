@@ -321,6 +321,7 @@ struct CThreadQueue::CThreadQueueLaunchData
     CThreadQueueStopBody StopBody;
     void* Parameter;
     HANDLE Accepted;
+    HANDLE HandlePublished;
 };
 
 DWORD WINAPI CThreadQueue::ThreadBase(void* param, HANDLE stopEvent)
@@ -329,7 +330,11 @@ DWORD WINAPI CThreadQueue::ThreadBase(void* param, HANDLE stopEvent)
     unsigned(WINAPI * legacyBody)(void*) = data->LegacyBody;
     CThreadQueueStopBody stopBody = data->StopBody;
     void* threadParam = data->Parameter;
+    HANDLE handlePublished = data->HandlePublished;
     SetEvent(data->Accepted); // The caller may release stack-backed arguments after this copy.
+    // CThread::Create stores the handle in the heap object that Body deletes on exit.
+    WaitForSingleObject(handlePublished, INFINITE);
+    CloseHandle(handlePublished);
     delete data;
 
     if (stopBody != NULL)
@@ -367,11 +372,15 @@ HANDLE CThreadQueue::StartThreadInternal(unsigned(WINAPI* legacyBody)(void*), CT
     data->StopBody = stopBody;
     data->Parameter = param;
     data->Accepted = CreateEvent(NULL, TRUE, FALSE, NULL);
+    data->HandlePublished = CreateEvent(NULL, TRUE, FALSE, NULL);
     HANDLE accepted = data->Accepted;
-    if (accepted == NULL || !owner->Start(ThreadBase, data, QueueName, NameThread, stackSize))
+    HANDLE handlePublished = data->HandlePublished;
+    if (accepted == NULL || handlePublished == NULL || !owner->Start(ThreadBase, data, QueueName, NameThread, stackSize))
     {
         if (accepted != NULL)
             CloseHandle(accepted);
+        if (handlePublished != NULL)
+            CloseHandle(handlePublished);
         delete data;
         delete owner;
         return NULL;
@@ -381,6 +390,7 @@ HANDLE CThreadQueue::StartThreadInternal(unsigned(WINAPI* legacyBody)(void*), CT
     if (item == NULL)
     {
         TRACE_E("Unable to add thread to the " << QueueName << " queue.");
+        SetEvent(handlePublished); // Unblock the worker so StopAndJoin can finish.
         owner->StopAndJoin(INFINITE); // Do not orphan a started callback when queue allocation fails.
         CloseHandle(accepted);
         return NULL;
@@ -388,6 +398,7 @@ HANDLE CThreadQueue::StartThreadInternal(unsigned(WINAPI* legacyBody)(void*), CT
     if (!Add(item))
     {
         TRACE_E("Unable to add thread to the " << QueueName << " queue.");
+        SetEvent(handlePublished); // Unblock the worker so the item destructor can join it.
         delete item; // Its owner requests stop and safely joins before releasing launch state.
         CloseHandle(accepted);
         return NULL;
@@ -398,6 +409,7 @@ HANDLE CThreadQueue::StartThreadInternal(unsigned(WINAPI* legacyBody)(void*), CT
     {
         // Never return while a legacy callback could still dereference the caller's stack data.
         TRACE_E("Timed out transferring startup data to " << QueueName << " queue worker.");
+        SetEvent(handlePublished);
         owner->RequestStop();
         CPluginThreadShutdownDeadline(QueueName).WaitForSafeJoin(thread);
         CloseHandle(accepted);
@@ -407,10 +419,12 @@ HANDLE CThreadQueue::StartThreadInternal(unsigned(WINAPI* legacyBody)(void*), CT
     CloseHandle(accepted);
 
     SalamanderDebug->TraceAttachThread(thread, item->ThreadID);
+    // Publish the handle while CThread is still alive; Body may exit as soon as this event is set.
     if (threadHandle != NULL)
         *threadHandle = thread;
     if (threadID != NULL)
         *threadID = item->ThreadID;
+    SetEvent(handlePublished);
     return thread;
 }
 
@@ -458,6 +472,7 @@ CThread::UniversalBody(void* param)
 HANDLE
 CThread::Create(CThreadQueue& queue, unsigned stack_size, DWORD* threadID)
 {
-    // CAUTION: after calling StartThread(), 'this' can be invalid (therefore 'Thread' is written inside)
+    // CAUTION: after calling StartThread(), 'this' can be invalid (therefore 'Thread' is written inside
+    // before the worker body is allowed to run and delete this object)
     return queue.StartThread(UniversalBody, this, stack_size, &Thread, threadID);
 }

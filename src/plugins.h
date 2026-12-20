@@ -2609,6 +2609,7 @@ public:
     int BuiltForVersion;       // valid only when the plugin is loaded: Salamander version the plugin was compiled for (see the list of versions under LAST_VERSION_OF_SALAMANDER in spl_vers.h)
     char* Name;                // plugin name shown in Extensions/C.Packers/C.Unpackers dialogs
                                // max. length of the name MAX_PATH - 1
+    char* PreviousName;        // prior Name kept alive for workers started before SetBasicPluginData
     char* DLLName;             // DLL file name, relative to "plugins" or absolute
                                // max. length of the name MAX_PATH - 1
     BOOL SupportPanelView;     // TRUE => supports ListArchive, UnpackArchive, UnpackOneFile (panel archiver/view)
@@ -2624,6 +2625,7 @@ public:
     BOOL LoadOnStart; // should the plugin load at every Salamander start?
 
     char* Version;                // plugin version (max length MAX_PATH - 1)
+    char* PreviousVersion;        // prior Version kept alive for workers started before SetBasicPluginData
     char* Copyright;              // manufacturer's copyright (max length MAX_PATH - 1)
     char* Description;            // short plugin description (max length MAX_PATH - 1)
     char* RegKeyName;             // registry key name for configuration (max length MAX_PATH - 1)

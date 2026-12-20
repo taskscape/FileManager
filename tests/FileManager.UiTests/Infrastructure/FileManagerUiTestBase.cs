@@ -264,6 +264,25 @@ public abstract class FileManagerUiTestBase
         Assert.Fail("The accepted Configuration dialog did not commit its isolated registry generation before restart.");
     }
 
+    protected void WaitForToolbarIconSizePersistence(int expectedSize)
+    {
+        // PageHeap can stretch the 250 ms debounce past the old fixed sleep, and RestartFileManager kills the process before shutdown save.
+        UiTestTrace.Record("WAIT", $"configuration.persistence setting=ToolbarIconSize expected={expectedSize} timeout=10s");
+        var timeout = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (DateTime.UtcNow < timeout)
+        {
+            if (TryReadPersistedToolbarIconSize(out var value) && value == expectedSize)
+            {
+                UiTestTrace.Record("WAIT", "configuration.persistence satisfied setting=ToolbarIconSize");
+                return;
+            }
+
+            Thread.Sleep(50);
+        }
+
+        Assert.Fail("The customize-toolbar dialog did not commit the icon-size preference before restart.");
+    }
+
     protected void WaitForFtpBookmarkPersistence(string bookmarkName)
     {
         UiTestTrace.Record("WAIT", $"ftp-bookmark.persistence name=\"{bookmarkName}\" timeout=10s");
@@ -300,6 +319,24 @@ public abstract class FileManagerUiTestBase
             if (configuration?.GetValue("Clear Readonly Attribute") is int persistedValue)
             {
                 value = persistedValue != 0;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static bool TryReadPersistedToolbarIconSize(out int value)
+    {
+        // Inspect the committed generation so a forced restart cannot hide a still-pending toolbar preference write.
+        using var root = Registry.CurrentUser.OpenSubKey(UiTestSettings.ConfigurationRegistryRoot);
+        if (root?.GetValue("Active Generation") is int generation && generation is >= 0 and <= 1)
+        {
+            using var configuration = root.OpenSubKey($"Configuration Generations\\Generation {generation}\\Configuration");
+            if (configuration?.GetValue("ToolBar Icon Size") is int persistedValue)
+            {
+                value = persistedValue;
                 return true;
             }
         }
@@ -614,9 +651,10 @@ public abstract class FileManagerUiTestBase
                         NativeMainWindowHandle = windowHandle;
                         return window;
                     }
-                    catch (Exception ex) when (ex is ElementNotAvailableException || ex is COMException || ex is TimeoutException)
+                    catch (Exception ex) when (ex is ElementNotAvailableException || ex is COMException || ex is TimeoutException || ex is System.ComponentModel.Win32Exception)
                     {
                         // The native window can be visible before its provider is ready or just as the process exits.
+                        // FlaUI reports some of those provider timeouts as Win32Exception (0x800705B4), so keep polling until the startup deadline.
                     }
                 }
                 else if (string.Equals(className, "#32770", StringComparison.Ordinal) &&
@@ -696,9 +734,10 @@ public abstract class FileManagerUiTestBase
                         return candidate;
                     }
                 }
-                catch (Exception ex) when (ex is ElementNotAvailableException || ex is COMException || ex is TimeoutException)
+                catch (Exception ex) when (ex is ElementNotAvailableException || ex is COMException || ex is TimeoutException || ex is System.ComponentModel.Win32Exception)
                 {
                     // A native window can close or its UIA provider can detach between enumeration and conversion; retry the remaining live handles.
+                    // Provider timeouts can also surface as Win32Exception, which must not abort discovery of another live dialog.
                 }
             }
 

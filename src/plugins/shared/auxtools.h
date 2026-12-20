@@ -68,7 +68,7 @@ public:
 
     // runs function 'body' with parameter 'param' in a newly created thread with a stack
     // of size 'stack_size' (0 = default); returns thread handle or NULL on error,
-    // also writes the result to 'threadHandle' before starting the thread (resume)
+    // also writes the result to 'threadHandle' before the worker body can delete a CThread object
     // (if not NULL), use returned thread handle only for NULL tests and for calling
     // CThreadQueue methods: WaitForExit() and KillThread(); closing the thread handle is handled
     // by this queue object

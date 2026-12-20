@@ -35,7 +35,8 @@ public sealed class ToolbarIconSizeUiTests : FileManagerUiTestBase
         }
 
         CloseCustomizeToolbarDialog(dialog);
-        Thread.Sleep(500); // The native configuration writer intentionally debounces user changes for 250 ms.
+        // Wait for the committed generation: the debounce is 250 ms, but PageHeap can delay the registry worker past a fixed sleep.
+        WaitForToolbarIconSizePersistence(32);
         RestartFileManager();
 
         dialog = OpenCustomizeToolbarDialog();
@@ -47,7 +48,13 @@ public sealed class ToolbarIconSizeUiTests : FileManagerUiTestBase
         NativeCommands.SelectComboBoxItem(dialog.Properties.NativeWindowHandle.Value,
                                            combo.Properties.NativeWindowHandle.Value, originalIndex);
         CloseCustomizeToolbarDialog(dialog);
-        Thread.Sleep(500);
+        WaitForToolbarIconSizePersistence(originalIndex switch
+        {
+            0 => 16,
+            1 => 24,
+            2 => 32,
+            _ => 16,
+        });
     }
 
     private Window OpenCustomizeToolbarDialog()

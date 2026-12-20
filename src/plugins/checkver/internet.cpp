@@ -419,6 +419,10 @@ void CancelDownloadThread()
 {
     InterlockedExchange(&DownloadCancelled, TRUE);
 
+    // The lock exists only after the first download; cancel can still run during unload.
+    if (!DownloadHandleLockInitialized)
+        return;
+
     HINTERNET session = NULL;
     HINTERNET request = NULL;
     EnterCriticalSection(&DownloadHandleLock);
@@ -434,4 +438,14 @@ void CancelDownloadThread()
         InternetCloseHandle(request);
     if (session != NULL)
         InternetCloseHandle(session);
+}
+
+void ShutdownDownloadHandleLock()
+{
+    // Application Verifier Locks rejects unloading a DLL that still has this CS initialized.
+    if (DownloadHandleLockInitialized)
+    {
+        DeleteCriticalSection(&DownloadHandleLock);
+        DownloadHandleLockInitialized = FALSE;
+    }
 }
