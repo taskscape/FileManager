@@ -111,13 +111,16 @@ public sealed class PanelFocusAfterDeleteUiTests : FileOperationUiTestBase
         // probe observes the focused item without depending on the shared clipboard.
         NativeCommands.Execute(NativeMainWindowHandle, NativeCommands.RenameFile);
         var dialog = WaitForOperationDialog(NativeCommands.RenameFile);
+        var dialogHandle = dialog.Properties.NativeWindowHandle.Value;
         try
         {
-            return NativeCommands.GetOperationPath(dialog.Properties.NativeWindowHandle.Value);
+            return NativeCommands.GetOperationPath(dialogHandle);
         }
         finally
         {
-            CloseDialog(dialog, commit: false);
+            // Send IDCANCEL to the modal dialog itself. A synthetic button click can be ignored without activation.
+            NativeCommands.ExecuteSynchronously(dialogHandle, NativeCommands.DialogCancel);
+            WaitForFileSystem(() => !NativeCommands.WindowExists(dialogHandle), "The Rename probe did not close after cancellation.");
         }
     }
 }

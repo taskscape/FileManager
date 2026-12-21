@@ -22,16 +22,18 @@ public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
         { ["FILEMANAGER_CONFIG_RETIRE_BARRIER"] = "before-lock" });
         await WaitFor(() => File.Exists(Marker("entered")), "Second startup did not reach retirement.");
         await SaveChangedCheckBox();
-        if (reuseSlot)
-        {
-            // Startup and coalesced saves may already have switched slots. Use
-            // completed explicit saves to ensure the original slot is actually reused.
-            for (var attempt = 0; attempt < 3 && Snapshot().Generation != original.Generation; ++attempt)
-                await SaveExplicitly();
-        }
+        // Exercise both an intervening commit to the other slot and reuse of the loaded slot.
+        var targetGeneration = reuseSlot ? original.Generation : 1 - original.Generation;
+        if (Snapshot().Generation != targetGeneration)
+            await SaveExplicitly();
+
+        // Observe retirement with the startup process paused and the writer stopped.
+        // Otherwise a delayed save by the writer can change the selector during the assertion.
+        Application.Kill();
+        WaitForFileManagerExit(TimeSpan.FromSeconds(10));
         var current = Snapshot();
         Assert.That(current.Token, Is.Not.EqualTo(original.Token));
-        if (reuseSlot) Assert.That(current.Generation, Is.EqualTo(original.Generation));
+        Assert.That(current.Generation, Is.EqualTo(targetGeneration));
         Assert.That(HasGeneration(1 - current.Generation), Is.True);
         File.WriteAllText(Marker("release"), "continue");
         await WaitFor(() => File.Exists(Marker("completed")), "Second startup did not finish retirement validation.");
@@ -88,8 +90,9 @@ public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
     private async Task SaveExplicitly()
     {
         await DeleteSaveStatusWhenReleased();
-        NativeCommands.Execute(NativeMainWindowHandle, 687); // explicit Save Configuration
-        await WaitFor(ConfigurationSaveStatus.IsComplete, "Baseline save did not finish.");
+        // Dispatch the explicit save before polling its completion marker. It drains the pending debounce timer.
+        NativeCommands.ExecuteSynchronously(NativeMainWindowHandle, NativeCommands.SaveConfiguration);
+        await WaitFor(ConfigurationSaveStatus.IsComplete, "Explicit save did not finish.");
     }
 
     private void AssertSettingsSurviveRestart()
@@ -106,10 +109,12 @@ public sealed class ConfigurationRetirementUiTests : FileManagerUiTestBase
     private async Task SaveChangedCheckBox()
     {
         var dialog = OpenConfigurationDialog();
-        ToggleFirstConfigurationCheckBox(dialog);
+        var expected = ToggleFirstConfigurationCheckBox(dialog);
         await DeleteSaveStatusWhenReleased();
-        CommitConfigurationDialogWithoutWaiting(dialog);
-        await WaitFor(ConfigurationSaveStatus.IsComplete, "Concurrent save did not finish.");
+        CloseConfigurationDialog(dialog, commit: true);
+        // An earlier save may write the shared marker. Also require this dialog's mutation to be persisted.
+        WaitForConfigurationClearReadOnlyPersistence(expected);
+        await SaveExplicitly();
     }
 
     private static async Task DeleteSaveStatusWhenReleased()

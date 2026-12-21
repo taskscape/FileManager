@@ -7,6 +7,8 @@ internal static class NativeCommands
 {
     // CM_CONFIGURATION is the stable native command used by the Options > Configuration menu item.
     internal const int Configuration = 686;
+    // CM_SAVECONFIG flushes the current snapshot and consumes any pending debounce timer.
+    internal const int SaveConfiguration = 687;
     // CM_CUSTOMIZETOP opens the shared Customize Toolbar dialog without depending on translated menu text.
     internal const int CustomizeTopToolbar = 804;
     internal const int CopyFiles = 727;
@@ -55,8 +57,11 @@ internal static class NativeCommands
     // Find-dialog commands are posted to the modeless Find window, not the main window.
     internal const int FindFocus = 2225;
     internal const int FindDelete = 2282;
+    // CM_FIND_NOW starts a search without overloading the button's stop action.
+    internal const int FindNow = 2288;
     internal const int FindDuplicates = 2292;
     // Stable dialog control IDs from src/lang/lang.rh; used instead of translated captions.
+    internal const int DialogCancel = 2; // Win32 IDCANCEL for modal dialog command handling.
     internal const int FileMaskControl = 101;
     internal const int CopyNamedCheck = 217;
     internal const int CopyNamedMask = 216;
