@@ -64,6 +64,9 @@ public sealed class OperationRecoveryCharacterizationUiTests : FileOperationUiTe
         var completion = WaitForOperationPrompt(1); // IDOK: recovery summary
         ChooseOperationPrompt(completion, 1);
 
+        // The summary window can close before startup releases its exclusive recovery journal handle.
+        WaitForOperationOutputToBeReleased(journalPath, "Startup recovery did not release its journal after the summary closed.");
+
         var committed = scenario is "verified" or "absent";
         var resolved = committed || scenario == "discard";
         var expectedTarget = committed ? "recovered-after-restart" : scenario == "changed-target" ? "newer-target" : "previous-target";
