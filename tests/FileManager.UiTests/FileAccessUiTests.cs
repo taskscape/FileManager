@@ -188,6 +188,7 @@ public sealed class FileAccessUiTests : FileOperationUiTestBase
     public void Find_content_search_returns_the_unique_token_and_zero_for_a_miss()
     {
         var findDialog = OpenFindDialog();
+        var findHandle = findDialog.Properties.NativeWindowHandle.Value;
         SetComboValue(findDialog, NativeCommands.FindNamed.ToString(), "*.txt");
         SetComboValue(findDialog, NativeCommands.FindLookIn.ToString(), Workspace.SourceDirectory);
         SetCheckBox(findDialog, NativeCommands.FindIncludeSubdirs.ToString(), expected: true);
@@ -196,21 +197,29 @@ public sealed class FileAccessUiTests : FileOperationUiTestBase
         SetCheckBox(findDialog, NativeCommands.FindCaseSensitive.ToString(), expected: false);
         SetCheckBox(findDialog, NativeCommands.FindWholeWords.ToString(), expected: false);
         SetCheckBox(findDialog, NativeCommands.FindRegular.ToString(), expected: false);
-        SetComboValue(findDialog, NativeCommands.FindContaining.ToString(), ContentToken);
-        InvokeFindNow(findDialog);
+        SearchContents(findHandle, ContentToken);
         var results = findDialog.FindFirstDescendant(cf => cf.ByAutomationId(NativeCommands.FindResults.ToString()));
         Assert.That(results, Is.Not.Null, "Find dialog did not expose its results list.");
         WaitForFileSystem(() => NativeCommands.GetListViewItemCount(results!.Properties.NativeWindowHandle.Value) == 1,
                           "Content search did not return the unique token.");
 
-        SetComboValue(findDialog, NativeCommands.FindContaining.ToString(), "fm-content-absent-zzzz");
-        InvokeFindNow(findDialog);
+        SearchContents(findHandle, "fm-content-absent-zzzz");
         WaitForFileSystem(() => NativeCommands.GetListViewItemCount(results!.Properties.NativeWindowHandle.Value) == 0,
                           "Content search for a missing token did not return zero results.");
-        Thread.Sleep(1000);
-        Assert.That(NativeCommands.GetListViewItemCount(results!.Properties.NativeWindowHandle.Value), Is.EqualTo(0),
-                    "Content search later reported a hit for the missing token.");
         CloseModelessDialog(findDialog);
+    }
+
+    private void SearchContents(nint findHandle, string text)
+    {
+        // Find disables the text field until its worker has finished and published the final result list.
+        WaitForFileSystem(() => NativeCommands.IsDialogControlEnabled(findHandle, NativeCommands.FindContaining),
+                          "The Find dialog was not ready for a content search.");
+        NativeCommands.SetDialogControlText(findHandle, NativeCommands.FindContaining, text);
+        Assert.That(NativeCommands.GetDialogControlText(findHandle, NativeCommands.FindContaining), Is.EqualTo(text));
+        // The menu command only starts a search. The dialog's default button also stops an active search.
+        NativeCommands.ExecuteSynchronously(findHandle, NativeCommands.FindNow);
+        WaitForFileSystem(() => NativeCommands.IsDialogControlEnabled(findHandle, NativeCommands.FindContaining),
+                          "The content search did not finish.");
     }
 
     [Test]
