@@ -2685,7 +2685,8 @@ FIND_NEW_SLG_FILE:
                                             NULL,
                                             CFILESBOX_CLASSNAME,
                                             NULL) &&
-        CMainWindow::RegisterUniversalClass(CS_DBLCLKS,
+        // Register with the Unicode procedure so the caption never passes through the ANSI code page.
+        CMainWindow::RegisterUniversalClassW(CS_DBLCLKS,
                                             0,
                                             0,
                                             HANDLES(LoadIcon(HInstance,
@@ -2700,14 +2701,14 @@ FIND_NEW_SLG_FILE:
         if (MainWindow != NULL)
         {
             MainWindow->CmdShow = cmdShow;
-            if (MainWindow->Create(CMAINWINDOW_CLASSNAME,
-                                   "",
-                                   WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                                   CW_USEDEFAULT, 0, CW_USEDEFAULT, 0,
-                                   NULL,
-                                   NULL,
-                                   HInstance,
-                                   MainWindow))
+            if (MainWindow->CreateW(CMAINWINDOW_CLASSNAME,
+                                    L"",
+                                    WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                                    CW_USEDEFAULT, 0, CW_USEDEFAULT, 0,
+                                    NULL,
+                                    NULL,
+                                    HInstance,
+                                    MainWindow))
             {
                 SetMessagesParent(MainWindow->HWindow);
                 PluginMsgBoxParent = MainWindow->HWindow;

@@ -292,6 +292,9 @@ private:
     CFilesWindow* ActivePanel; // either LeftPanel or RightPanel
 
 public:
+    // Use the Unicode default procedure for caption messages.
+    CMainWindowAncestor() : CWindow(ooAllocated, TRUE) {}
+
     // NOTE: call this only when the request cannot be handled via FocusPanel
     // and ChangePanel (useful when EditMode is TRUE). When calling, verify that
     // the panel is wide enough and so on (see FocusPanel)

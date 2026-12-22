@@ -2020,7 +2020,8 @@ BOOL CheckOnlyOneInstance(const char *leftPath, const char *rightPath, const cha
     int c = 100;   // wait up to five seconds to find the predecessor (it may not have opened the main window yet)
     while (c--)
     {
-      wnd = FindWindow(CMAINWINDOW_CLASSNAME, NULL);
+      // Use the registered UTF-16 class name for single-instance handoff.
+      wnd = FindWindowW(CMAINWINDOW_CLASSNAME, NULL);
       if (wnd == NULL && !FirstLocalInstance_252b1_or_later) 
         Sleep(50);
       else 

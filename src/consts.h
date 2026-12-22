@@ -1418,10 +1418,12 @@ extern const char* SALAMANDER_TEXT_VERSION; // text designation of application i
 
 extern const char *LOW_MEMORY,
     *MAINWINDOW_NAME,
-    *CMAINWINDOW_CLASSNAME,
     *CFILESBOX_CLASSNAME,
     *SAVEBITS_CLASSNAME,
     *SHELLEXECUTE_CLASSNAME;
+
+// Register and find the main window by the same UTF-16 class name.
+extern const wchar_t* CMAINWINDOW_CLASSNAME;
 
 extern const char* STR_NONE; // "(none)" - plug-ins: for DLLName and Version if they are undeterminable
 

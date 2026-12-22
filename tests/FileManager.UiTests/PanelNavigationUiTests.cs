@@ -41,6 +41,23 @@ public sealed class PanelNavigationUiTests : FileOperationUiTestBase
     }
 
     [Test]
+    public void Change_directory_preserves_unicode_in_the_main_window_title()
+    {
+        // Mix scripts and a supplementary character to expose ANSI code-page conversion.
+        const string folderName = "Проект 文件 📁";
+        var folderPath = Workspace.SourcePath(folderName);
+        Directory.CreateDirectory(folderPath);
+
+        NativeCommands.Execute(MainWindow.Properties.NativeWindowHandle.Value, NativeCommands.ChangeDirectory);
+        var dialog = WaitForOperationDialog(NativeCommands.ChangeDirectory);
+        SetDialogPath(dialog, folderPath);
+        CloseDialog(dialog, commit: true);
+
+        WaitForMainWindowTitleContaining(folderName,
+            "The main window title did not preserve the Unicode folder name.");
+    }
+
+    [Test]
     public void Swap_panels_then_copy_writes_in_the_opposite_direction()
     {
         ExecuteWithPath(NativeCommands.CopyFiles, "copy-file.txt", Workspace.TargetDirectory, commit: true);

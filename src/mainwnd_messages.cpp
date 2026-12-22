@@ -626,12 +626,12 @@ BOOL CMainWindow::OnAssociationsChangedNotification(BOOL showWaitWnd)
 
             sprintf(size, "%d", val - 1);
             SetValueAux(NULL, hKey, "Shell Icon Size", REG_SZ, size, -1);
-            SendMessage(MainWindow->HWindow, WM_SETTINGCHANGE, SPI_SETICONMETRICS, (LPARAM) "WindowMetrics");
+            SendMessageW(MainWindow->HWindow, WM_SETTINGCHANGE, SPI_SETICONMETRICS, (LPARAM)L"WindowMetrics");
             if (fileIconInit != NULL)
                 fileIconInit(FALSE);
             sprintf(size, "%d", val);
             SetValueAux(NULL, hKey, "Shell Icon Size", REG_SZ, size, -1);
-            SendMessage(MainWindow->HWindow, WM_SETTINGCHANGE, SPI_SETICONMETRICS, (LPARAM) "WindowMetrics");
+            SendMessageW(MainWindow->HWindow, WM_SETTINGCHANGE, SPI_SETICONMETRICS, (LPARAM)L"WindowMetrics");
             if (fileIconInit != NULL)
                 fileIconInit(TRUE);
             if (deleteVal)
@@ -1005,15 +1005,15 @@ MENU_TEMPLATE_ITEM AddToSystemMenu[] =
         if (IgnoreWM_SETTINGCHANGE || LeftPanel == NULL || RightPanel == NULL) // a bug report showed that WM_SETTINGCHANGE was delivered immediately from WM_CREATE of the main window (panels didn't exist yet, causing a NULL access)
             return 0;
 
-        // detection based on EXPLORER.EXE on NT4
-        if (lParam != 0 && stricmp((LPCTSTR)lParam, "Environment") == 0)
+        // The Unicode main window receives setting names as UTF-16.
+        if (lParam != 0 && _wcsicmp((LPCWSTR)lParam, L"Environment") == 0)
         {
             // environment variables changed, refresh them
             if (Configuration.ReloadEnvVariables)
                 RegenEnvironmentVariables();
             return 0;
         }
-        if (lParam != 0 && stricmp((LPCTSTR)lParam, "Extensions") == 0)
+        if (lParam != 0 && _wcsicmp((LPCWSTR)lParam, L"Extensions") == 0)
         {
             // file associations changed, refresh them
             // this path is probably no longer used, it's some old branch,
@@ -2538,6 +2538,12 @@ MENU_TEMPLATE_ITEM AddToSystemMenu[] =
         }
         break;
     }
+
+    case WM_NOTIFYFORMAT:
+        // Keep ANSI notifications for existing control handlers, including the split-bar tooltip.
+        if (lParam == NF_QUERY)
+            return NFR_ANSI;
+        break;
 
     case WM_NOTIFY:
     {

@@ -129,7 +129,8 @@ const char* SALCF_FAKE_SRCFSPATH = "SalFakeSrcFSPath";
 
 // Title bar, taskbar, and default dialog caption presented to users.
 const char* MAINWINDOW_NAME = "File Manager";
-const char* CMAINWINDOW_CLASSNAME = "SalamanderMainWindowVer25";
+// Retain the registered class name used by existing instance discovery.
+const wchar_t* CMAINWINDOW_CLASSNAME = L"SalamanderMainWindowVer25";
 const char* SAVEBITS_CLASSNAME = "SalamanderSaveBits";
 const char* SHELLEXECUTE_CLASSNAME = "SalamanderShellExecute";
 
