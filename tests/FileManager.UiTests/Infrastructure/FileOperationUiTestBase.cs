@@ -308,12 +308,11 @@ public abstract class FileOperationUiTestBase : FileManagerUiTestBase
         WaitForWindowToClose(dialog);
     }
 
-    protected void SubmitInvalidPathAndCancel(int command, string sourceName, string path)
+    protected void SubmitInvalidPathAndCancel(int command, string sourceName, string path, string errorTitle)
     {
-        var operationDialog = ExecuteWithPathWithoutWaitingForClose(command, sourceName, path);
-        var failureDialog = WaitForWindow(window =>
-            window.Properties.NativeWindowHandle.Value != NativeMainWindowHandle &&
-            window.Properties.NativeWindowHandle.Value != operationDialog.Properties.NativeWindowHandle.Value);
+        ExecuteWithPathWithoutWaitingForClose(command, sourceName, path);
+        // The rejected path must produce its own error prompt even when another plug-in window is open.
+        var failureDialog = WaitForOperationPrompt(errorTitle, 1); // IDOK
         CloseDialog(failureDialog, commit: true);
         // The host destroys and recreates its input dialog after an execution error,
         // and the recreated window can carry a different handle while the original
@@ -619,7 +618,7 @@ public abstract class FileOperationUiTestBase : FileManagerUiTestBase
         Assert.Fail($"The native operation dialog did not retain the submitted destination or name. Wanted '{path}', read '{NativeCommands.GetOperationPath(handle)}'.");
     }
 
-    private Window ExecuteWithPathWithoutWaitingForClose(int command, string sourceName, string path)
+    private void ExecuteWithPathWithoutWaitingForClose(int command, string sourceName, string path)
     {
         if (sourceName.Length != 0)
             SelectSourceItem(sourceName);
@@ -628,7 +627,6 @@ public abstract class FileOperationUiTestBase : FileManagerUiTestBase
         var dialog = WaitForOperationDialog(command);
         SetDialogPath(dialog, path);
         NativeCommands.ClickDialogButton(dialog.Properties.NativeWindowHandle.Value, 1);
-        return dialog;
     }
 
     // Filter native top-level windows by IDE_PATH so ComboLBox helpers and progress prompts cannot be mistaken for the input dialog.

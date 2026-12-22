@@ -167,7 +167,8 @@ public sealed class FileOperationUiTests : FileOperationUiTestBase
     public void Copy_overwrite_replaces_the_existing_target_only_after_the_user_confirms()
     {
         ExecuteWithPath(NativeCommands.CopyFiles, "overwrite-file.txt", Workspace.TargetDirectory, commit: true);
-        ChooseOperationPrompt(WaitForOperationPrompt(6), 6); // IDYES
+        // The filesystem assertions depend on accepting the overwrite prompt for this copy.
+        ChooseOperationPrompt(WaitForOperationPrompt("Confirm File Overwrite", 6), 6); // IDYES
 
         WaitForFileSystem(() => File.ReadAllText(Workspace.TargetPath("overwrite-file.txt")) == "overwrite-source-content",
                           "Confirmed overwrite did not replace the target content.");
@@ -599,7 +600,7 @@ public sealed class FileOperationUiTests : FileOperationUiTestBase
     [Test]
     public void Create_directory_failure_keeps_existing_file_intact()
     {
-        SubmitInvalidPathAndCancel(NativeCommands.CreateDirectory, string.Empty, "create-collision");
+        SubmitInvalidPathAndCancel(NativeCommands.CreateDirectory, string.Empty, "create-collision", "Error Creating Directory");
 
         Assert.That(File.ReadAllText(Workspace.SourcePath("create-collision")), Is.EqualTo("create-collision-content"));
     }
@@ -608,7 +609,9 @@ public sealed class FileOperationUiTests : FileOperationUiTestBase
     [TestCase(NativeCommands.MoveFiles, "move-file.txt")]
     public void Copy_or_move_failure_does_not_modify_source(int command, string sourceName)
     {
-        SubmitInvalidPathAndCancel(command, sourceName, Workspace.TargetPath("blocked-target\\child.txt"));
+        // Copy and Move use distinct captions for a rejected destination path.
+        var errorTitle = command == NativeCommands.CopyFiles ? "Copy Error" : "Move Error";
+        SubmitInvalidPathAndCancel(command, sourceName, Workspace.TargetPath("blocked-target\\child.txt"), errorTitle);
 
         Assert.That(File.Exists(Workspace.SourcePath(sourceName)), Is.True);
         Assert.That(File.Exists(Workspace.TargetPath("blocked-target")), Is.True);
@@ -633,7 +636,7 @@ public sealed class FileOperationUiTests : FileOperationUiTestBase
     public void Rename_directory_collision_keeps_both_directory_trees()
     {
         // Directory collisions are rejected rather than offered the file-only overwrite path.
-        SubmitInvalidPathAndCancel(NativeCommands.RenameFile, "rename-collision-source", "rename-collision-target");
+        SubmitInvalidPathAndCancel(NativeCommands.RenameFile, "rename-collision-source", "rename-collision-target", "Error Renaming File");
 
         Assert.That(File.ReadAllText(Workspace.SourcePath("rename-collision-source\\payload.txt")),
                     Is.EqualTo("rename-collision-source-content"));

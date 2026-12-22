@@ -356,9 +356,22 @@ BOOL IsPBVersion(const char* ver)
     return FALSE;
 }
 
+static bool IsIsolatedUiTestProfile()
+{
+    wchar_t isolated[2] = {};
+    const wchar_t testRoot[] = L"Software\\File Manager\\6.0-filemanager-testdata";
+    wchar_t root[_countof(testRoot)] = {};
+    return GetEnvironmentVariableW(L"FILEMANAGER_UI_ISOLATED", isolated, _countof(isolated)) == 1 &&
+           isolated[0] == L'1' &&
+           GetEnvironmentVariableW(L"FILEMANAGER_UI_CONFIG_ROOT", root, _countof(root)) == _countof(testRoot) - 1 &&
+           _wcsicmp(root, testRoot) == 0;
+}
+
 void LoadConfig(HKEY regKey, CSalamanderRegistryAbstract* registry)
 {
     CALL_STACK_MESSAGE1("LoadConfig(, ,)");
+    // Keep scheduled update windows from taking focus during isolated UI tests. Manual checks use the menu command.
+    const bool allowAutomaticCheck = !IsIsolatedUiTestProfile();
     if (regKey != NULL && !registry->GetValue(regKey, CONFIG_VERSION, REG_DWORD, &ConfigVersion, sizeof(DWORD)))
         ConfigVersion = 1; // configuration before the 'Version' value was added to the registry
     BOOL curVerIsPB = IsPBVersion(SalamanderTextVersion);
@@ -420,7 +433,7 @@ void LoadConfig(HKEY regKey, CSalamanderRegistryAbstract* registry)
         if (LoadedOnSalamanderStart && timeStampLoaded)
         {
             // compare the time stored in the registry with the current time
-            if (IsTimeExpired(&NextOpenOrCheckTime))
+            if (allowAutomaticCheck && IsTimeExpired(&NextOpenOrCheckTime))
                 SalGeneral->PostMenuExtCommand(CM_AUTOCHECK_VERSION, TRUE); // if the time expired, trigger automatic opening of the CheckVer main window
             else
                 SalGeneral->PostUnloadThisPlugin(); // request the plugin to unload - it is no longer needed
@@ -435,7 +448,8 @@ void LoadConfig(HKEY regKey, CSalamanderRegistryAbstract* registry)
 
         if (LoadedOnSalInstall)
         {
-            SalGeneral->PostMenuExtCommand(CM_FIRSTCHECK_VERSION, TRUE); // trigger automatic opening of the CheckVer main window
+            if (allowAutomaticCheck)
+                SalGeneral->PostMenuExtCommand(CM_FIRSTCHECK_VERSION, TRUE); // trigger automatic opening of the CheckVer main window
             LoadedOnSalInstall = FALSE;
         }
     }
