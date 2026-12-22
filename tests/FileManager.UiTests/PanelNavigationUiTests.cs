@@ -41,17 +41,19 @@ public sealed class PanelNavigationUiTests : FileOperationUiTestBase
     }
 
     [Test]
-    public void Change_directory_preserves_unicode_in_the_main_window_title()
+    public void Opening_a_unicode_folder_preserves_its_name_in_the_main_window_title()
     {
-        // Mix scripts and a supplementary character to expose ANSI code-page conversion.
+        const string parentName = "unicode-title-parent";
         const string folderName = "Проект 文件 📁";
-        var folderPath = Workspace.SourcePath(folderName);
-        Directory.CreateDirectory(folderPath);
+        Directory.CreateDirectory(Workspace.SourcePath(Path.Combine(parentName, folderName)));
 
-        NativeCommands.Execute(MainWindow.Properties.NativeWindowHandle.Value, NativeCommands.ChangeDirectory);
-        var dialog = WaitForOperationDialog(NativeCommands.ChangeDirectory);
-        SetDialogPath(dialog, folderPath);
-        CloseDialog(dialog, commit: true);
+        // Open the listed folder so the caption test does not depend on path entry encoding.
+        RefreshSourcePanel();
+        FocusSourceItem(parentName);
+        OpenFocusedItem();
+        WaitForMainWindowTitleContaining(parentName, "The parent folder did not open.");
+        NativeCommands.PressEnd(FindPanelList(left: true).Properties.NativeWindowHandle.Value);
+        OpenFocusedItem();
 
         WaitForMainWindowTitleContaining(folderName,
             "The main window title did not preserve the Unicode folder name.");

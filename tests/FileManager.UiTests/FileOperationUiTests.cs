@@ -464,19 +464,19 @@ public sealed class FileOperationUiTests : FileOperationUiTestBase
         // Overwrite All must commit every destination before the move removes the complete source tree.
         ExecuteWithPath(NativeCommands.MoveFiles, "move-overwrite-all-tree", Workspace.TargetDirectory, commit: true);
         ChooseOperationPrompt(WaitForOperationPrompt(185), 185); // IDB_ALL
-        // The metadata-preservation gate is answered below, once per affected item.
-
-        WaitForFileSystem(() => File.ReadAllText(Workspace.TargetPath("move-overwrite-all-tree\\nested\\first.txt")) ==
-                                    "move-overwrite-all-first-source" &&
-                                File.ReadAllText(Workspace.TargetPath("move-overwrite-all-tree\\nested\\second.txt")) ==
-                                    "move-overwrite-all-second-source",
-                          "Move Overwrite All did not replace every conflicting descendant.");
-        // Removing the source is gated behind the metadata-preservation prompt, which
-        // reports the timestamps this move cannot carry over and is raised once per
-        // affected item. Accepting the loss is what completes the move.
+        // Answer any metadata-loss prompts while the move runs. Reading the destinations
+        // before it finishes can deny the delete access needed to replace them.
         WaitForFileSystemAnsweringQuestions(() => !Directory.Exists(Workspace.SourcePath("move-overwrite-all-tree")),
                                             6, // IDYES
-                                            "Move Overwrite All retained the fully committed source tree.");
+                                            "Move Overwrite All did not finish removing the source tree.");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllText(Workspace.TargetPath("move-overwrite-all-tree\\nested\\first.txt")),
+                        Is.EqualTo("move-overwrite-all-first-source"));
+            Assert.That(File.ReadAllText(Workspace.TargetPath("move-overwrite-all-tree\\nested\\second.txt")),
+                        Is.EqualTo("move-overwrite-all-second-source"));
+        });
     }
 
     [Test]
